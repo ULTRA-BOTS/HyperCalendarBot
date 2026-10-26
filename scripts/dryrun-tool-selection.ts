@@ -57,6 +57,10 @@ const SENDER_ID = 1;
 const MAX_COMPLETION_TOKENS = 2048;
 /** A first move that needs more model rounds than this (discovery or blind retries) is a failed case; production allows six discovery attempts, a first move rarely needs more than one. */
 const MAX_ROUNDS = 4;
+/** The production client gives up after 15 s; a dry run measures tool choice, not latency, so it waits longer (DRYRUN_TIMEOUT_MS). */
+const REQUEST_TIMEOUT_MS = Number(process.env.DRYRUN_TIMEOUT_MS) > 0 ? Number(process.env.DRYRUN_TIMEOUT_MS) : 90_000;
+/** The SDK retries 429 with backoff; the production clients disable retries, a dry run must not score a rate limit as a miss. */
+const RATE_LIMIT_RETRIES = 4;
 
 function toolMode(): ToolSchemaMode {
   const wanted = process.env.DRYRUN_TOOL_MODE ?? 'full';
@@ -205,13 +209,16 @@ async function runCase(provider: ProviderSpec, testCase: DryRunCase): Promise<Ca
   try {
     for (let round = 0; round < MAX_ROUNDS; round++) {
       const exposed = exposure?.snapshot();
-      const res = await provider.client().chat.completions.create({
-        model: provider.model,
-        messages,
-        tools: exposure ? exposure.schemas() : allowed,
-        max_tokens: maxTokens,
-        ...(temperature === null ? {} : { temperature }),
-      });
+      const res = await provider.client().chat.completions.create(
+        {
+          model: provider.model,
+          messages,
+          tools: exposure ? exposure.schemas() : allowed,
+          max_tokens: maxTokens,
+          ...(temperature === null ? {} : { temperature }),
+        },
+        { timeout: REQUEST_TIMEOUT_MS, maxRetries: RATE_LIMIT_RETRIES },
+      );
       if (round === 0) firstPromptTokens = res.usage?.prompt_tokens ?? null;
       const message = res.choices[0]?.message;
       const calls = (message?.tool_calls ?? []).flatMap((call) => ('function' in call ? [call] : []));
@@ -345,14 +352,26 @@ async function selectedCases(): Promise<DryRunCase[]> {
   return cases.filter((testCase) => only.includes(testCase.id));
 }
 
+/** DRYRUN_CONCURRENCY=n cases in flight at once (default 1); order of the saved outcomes stays the case order. */
+async function runAll(provider: ProviderSpec, cases: DryRunCase[]): Promise<CaseOutcome[]> {
+  const workers = Math.max(1, Number(process.env.DRYRUN_CONCURRENCY ?? 1) || 1);
+  const results: CaseOutcome[] = new Array(cases.length);
+  let next = 0;
+  await Promise.all(
+    Array.from({ length: Math.min(workers, cases.length) }, async () => {
+      for (let index = next++; index < cases.length; index = next++) {
+        const testCase = cases[index];
+        if (testCase) results[index] = await runCase(provider, testCase);
+      }
+    }),
+  );
+  return results;
+}
+
 async function main(): Promise<void> {
   const outcomes: CaseOutcome[] = [];
   const cases = await selectedCases();
-  for (const provider of providers()) {
-    for (const testCase of cases) {
-      outcomes.push(await runCase(provider, testCase));
-    }
-  }
+  for (const provider of providers()) outcomes.push(...(await runAll(provider, cases)));
   report(outcomes);
   const out = process.env.DRYRUN_OUT;
   if (out) {
