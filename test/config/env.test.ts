@@ -34,8 +34,10 @@ describe('loadConfig', () => {
     setAiVars();
   });
 
-  test('AI_TOOL_SCHEMA_MODE accepts full, lazy and hybrid and rejects misspellings', () => {
+  test('AI_TOOL_SCHEMA_MODE defaults to hybrid, accepts full and lazy as the rollback switch, rejects misspellings', () => {
     delete process.env.AI_TOOL_SCHEMA_MODE;
+    expect(loadConfig().AI_TOOL_SCHEMA_MODE).toBe('hybrid');
+    process.env.AI_TOOL_SCHEMA_MODE = 'full';
     expect(loadConfig().AI_TOOL_SCHEMA_MODE).toBe('full');
     process.env.AI_TOOL_SCHEMA_MODE = 'lazy';
     expect(loadConfig().AI_TOOL_SCHEMA_MODE).toBe('lazy');

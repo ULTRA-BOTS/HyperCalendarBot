@@ -529,7 +529,7 @@ describe('CalendarBotAgent.run()', () => {
     const result = await new CalendarBotAgent({ ...config, toolSchemaMode: 'hybrid' }, sender, {
       streamImpl: impl,
     }).run(ctx);
-    expect(sentTools[0]).toHaveLength(16);
+    expect(sentTools[0]).toHaveLength(18);
     expect(sentTools[0]).toContain('discover_tools');
     expect(sentTools[0]).toContain('get_events');
     expect(sentTools[0]).not.toContain('get_history');

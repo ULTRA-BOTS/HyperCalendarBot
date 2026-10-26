@@ -36,8 +36,10 @@ const LAZY_ALWAYS_ON_TOOLS: readonly string[] = ['calculate'];
  * The fifteen tools production calls most, which cover 98% of the persisted chat_history tool calls of
  * 2026-10-25 (705 of 722: calculate 200, create_event 131, render_day_image 82, send_invitation 53,
  * get_events 49, ask_user 34, find_contact 30, search_events 29, update_event 24, delete_event 21,
- * find_user 14, render_week_image 12, get_contacts 12, add_contact 8, pick_users 6; ~2.4k tokens against ~8k for the
- * whole catalog). Everything else sits behind discover_tools. A tool the catalog does not offer in a
+ * find_user 14, render_week_image 12, get_contacts 12, add_contact 8, pick_users 6), plus manage_settings and
+ * connect_telegram_status: tuned on one user of the scrubbed real history and checked on the other five, they are
+ * the tools whose absence cost the most discovery rounds. About 2.7k tokens against ~8k for the whole catalog.
+ * Everything else sits behind discover_tools. A tool the catalog does not offer in a
  * mode (render_day_image during a live call) is simply absent there.
  */
 export const HYBRID_ALWAYS_ON_TOOLS: readonly string[] = [
@@ -56,6 +58,8 @@ export const HYBRID_ALWAYS_ON_TOOLS: readonly string[] = [
   'get_contacts',
   'add_contact',
   'pick_users',
+  'manage_settings',
+  'connect_telegram_status',
 ];
 
 /** Per-run descriptions, never an authorization grant or a source of user data. */

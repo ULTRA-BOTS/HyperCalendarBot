@@ -404,7 +404,7 @@ export interface ToolHandlerMeta {
 }
 
 export interface AgentConfig {
-  /** Opt-in rollout; default preserves the full canonical tool payload. */
+  /** Which tool schemas a text request carries; the composition root passes the configured mode (default hybrid). */
   toolSchemaMode?: ToolSchemaMode;
   debugLogger?: import('./debug-logger.ts').AiDebugLogger;
   summarizer?: import('./history-summarizer.ts').HistorySummarizer;

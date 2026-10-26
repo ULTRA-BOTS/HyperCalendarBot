@@ -107,13 +107,14 @@ export interface EnvConfig {
   OPENROUTER_MODEL?: string;
   OPENROUTER_FAST_MODEL?: string;
 
+  /** `hybrid` (default), `lazy` or `full`: how many tool schemas a text request carries. Set `full` for an instant rollback. */
+  AI_TOOL_SCHEMA_MODE?: ToolSchemaMode;
   /**
    * The order providers are tried in, first to last, for the chain that answers
    * users (SMART) and the one behind summarizing and validation (FAST). A
    * provider whose model or key is missing is skipped, so a name here is a
    * preference, not a requirement.
    */
-  AI_TOOL_SCHEMA_MODE?: ToolSchemaMode;
   AI_SMART_CHAIN: ChainOrder;
   AI_FAST_CHAIN: ChainOrder;
   /** `legacy` (default): the smart/fast chains above. `roles`: planner/executor/repair chains, see role-routing.ts. */
@@ -157,7 +158,7 @@ function requireEnv(name: string): string {
 
 export function loadConfig(): EnvConfig {
   const BOT_TOKEN = requireEnv('BOT_TOKEN');
-  const requestedToolSchemaMode = process.env.AI_TOOL_SCHEMA_MODE ?? 'full';
+  const requestedToolSchemaMode = process.env.AI_TOOL_SCHEMA_MODE ?? 'hybrid';
   const toolSchemaMode = TOOL_SCHEMA_MODES.find((mode) => mode === requestedToolSchemaMode);
   if (!toolSchemaMode) throw new Error(`AI_TOOL_SCHEMA_MODE must be one of ${TOOL_SCHEMA_MODES.join(', ')}`);
 

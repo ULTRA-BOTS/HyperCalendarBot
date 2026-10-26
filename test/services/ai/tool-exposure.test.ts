@@ -284,11 +284,12 @@ describe('hybrid exposure: the most-used tools always loaded, the rest behind a 
     const loaded = names(s.schemas());
     expect(loaded[0]).toBe('discover_tools');
     expect(loaded.slice(1)).toEqual(names(allowed).filter((name) => HYBRID_ALWAYS_ON_TOOLS.includes(name)));
-    expect(loaded.slice(1)).toHaveLength(15);
+    expect(loaded.slice(1)).toHaveLength(17);
   });
 
-  test('the always-on set is the 15 most called tools in production and exists in the text catalog', () => {
-    // Counted from chat_history tool_calls on 2026-10-25 (aggregates only); 705 of 722 persisted calls (98%).
+  test('the always-on set is the 15 most called tools in production plus two settings tools, all in the text catalog', () => {
+    // 15 counted from chat_history tool_calls on 2026-10-25 (aggregates only), 705 of 722 persisted calls (98%);
+    // manage_settings and connect_telegram_status added from the user hold-out on the scrubbed real history.
     expect([...HYBRID_ALWAYS_ON_TOOLS].sort()).toEqual(
       [
         'add_contact',
@@ -300,6 +301,8 @@ describe('hybrid exposure: the most-used tools always loaded, the rest behind a 
         'find_user',
         'get_contacts',
         'get_events',
+        'connect_telegram_status',
+        'manage_settings',
         'pick_users',
         'render_day_image',
         'render_week_image',
@@ -328,7 +331,7 @@ describe('hybrid exposure: the most-used tools always loaded, the rest behind a 
     const s = createToolExposure(allowed, 'hybrid');
     // Index lines start with the tool name; another tool's description may mention it in passing.
     for (const name of HYBRID_ALWAYS_ON_TOOLS) expect(s.prompt).not.toMatch(new RegExp(`^${name}: `, 'm'));
-    for (const name of ['get_history', 'manage_settings', 'set_reaction', 'get_timezone_info']) {
+    for (const name of ['get_history', 'set_reaction', 'get_timezone_info', 'get_free_slots']) {
       expect(s.prompt).toContain(`${name}:`);
     }
   });
