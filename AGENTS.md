@@ -14,6 +14,17 @@ Read `CLAUDE.md` and the deployment runbook before changing runtime behavior.
 - Verify version/review requirements and the selected worktree before `gh ship`. Distinguish implemented, reviewed, merged, deployed and live-tested in reports.
 - Currency/FX functionality belongs in ExpenseSyncBot. This bot retains a general calculator and date/time arithmetic, not exchange-rate services.
 
+## Analyzing a problem: read the production logs first
+
+Every analysis of a reported problem (a wrong or silent bot answer, an error, a stuck job) starts from the production logs, before any code reading, hypothesis or fix. The user's account of what the bot did is the symptom; the logs are the evidence of which tool calls ran, what each returned and what was delivered. Do all three and cite what you found:
+
+1. **Per-chat AI debug logs** (`AI_DEBUG_LOGS=true`): `logs/chats/<chatId>/<UTC timestamp>.log` inside the container holds the system prompt, history, every round's tool calls and results, the model text and the FINAL section. FINAL is the reply the bot intended to deliver, recorded before Telegram delivery and truncated to 600 characters, so it is not proof of delivery: confirm delivery in the docker logs (item 2). Newest first:
+   `ssh root@odroidn2 'docker exec hypercal-bot ls -lt /app/logs/chats/<chatId>/ | head'`, then `docker exec hypercal-bot cat /app/logs/chats/<chatId>/<file>` (the owner's chat id is `5153477378`). Compare the model's last text with the FINAL section: they differ when a guard replaced the answer.
+2. **Docker logs** (pino JSON): `ssh root@odroidn2 'docker logs --since 3h hypercal-bot 2>&1 | grep -E "\"level\":(40|50|60)"'`. A tool result that says `ERROR` in the chat log usually has its stack here (for example `BUTTON_DATA_INVALID` from `sendButtons`). Read the neighbouring `warn` lines too (provider timeouts, fallbacks).
+3. **Host logs and evidence**: `/opt/hypercal/logs/` on the odroid (`failed-<sha>-<stamp>/` and `release-*` deploy evidence, `healthcheck*`, `backup*`); `/opt/hypercal/stage/logs` and `/opt/hypercal/stage/evidence` for the stage bot.
+
+Match the deployed revision (`docker ps` image tag) to the code you read. Keep raw chat logs out of the repository and out of public issues: they contain calendar data and Telegram ids; quote anonymized excerpts only. The tool result is the truth, not the model's explanation of it: a model text that blames "the system" must be checked against the actual result before it becomes a finding.
+
 ## Heavy work runs on the server
 
 This workstation is shared by many agent sessions, the review queue and the owner's own
