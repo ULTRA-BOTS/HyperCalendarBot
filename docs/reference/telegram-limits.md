@@ -20,6 +20,7 @@ When text may exceed 4 096 chars, use `splitMessage()` from `src/utils/telegram.
 - Max **8 buttons per row**, **100 buttons total**
 - Total `reply_markup` JSON: **10 KB**
 - `callback_data` per button: **64 bytes** (UTF-8). Exceeding -> `400 BUTTON_DATA_INVALID`.
+  - ask_user buttons (`src/services/ai/ask-user-buttons.ts`): the answer rides in `ai_btn:<text>` while that fits in 64 bytes; a longer option is sent as `ai_opt:<index>` and the tap handler reads the answer from the tapped button's label in the message's own keyboard. A 2026-10-31 incident (`BUTTON_DATA_INVALID` for a 45-character Russian option) was the byte-vs-character trap. The 100-button and 10 KB caps above are enforced by `handleAskUser`.
 
 ## Commands
 - Command name: **1-32 chars** (lowercase a-z, 0-9, `_`)

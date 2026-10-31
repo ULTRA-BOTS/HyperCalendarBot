@@ -4,6 +4,12 @@
 import type { Lang } from '../../../config/constants.ts';
 import { CB, t, toLang } from '../../../config/constants.ts';
 import {
+  AI_BUTTON_ACTION,
+  AI_OPTION_ACTION,
+  type InlineKeyboardRows,
+  parseAiOptionPayload,
+} from '../../../services/ai/ask-user-buttons.ts';
+import {
   approveDeletes,
   chooseTargets,
   type DeleteTarget,
@@ -39,6 +45,34 @@ export function parseAiBtnPayload(
     }
   }
   return { answerText: payload };
+}
+
+/** What a tap on an ask_user button means: the answer, and the one user allowed to give it in a group. */
+interface AiButtonTap {
+  /** Undefined for an `ai_opt` tap whose message no longer carries the tapped button: answered already, or inaccessible to the bot. */
+  answerText: string | undefined;
+  restrictedToUserId?: number;
+}
+
+/**
+ * Reads a tap on either ask_user button form (`ai_btn`, `ai_opt`). `keyboard` is the inline keyboard
+ * of the tapped message, where an `ai_opt` button's own label is the answer. Undefined when `data`
+ * is not an ask_user button or its payload is malformed.
+ */
+export function readAiButtonTap(
+  data: string,
+  inGroup: boolean,
+  keyboard: InlineKeyboardRows | undefined,
+): AiButtonTap | undefined {
+  const firstColon = data.indexOf(':');
+  const action = firstColon === -1 ? data : data.slice(0, firstColon);
+  const payload = firstColon === -1 ? '' : data.slice(firstColon + 1);
+  if (action === AI_BUTTON_ACTION) return parseAiBtnPayload(payload, inGroup);
+  if (action !== AI_OPTION_ACTION) return undefined;
+  const option = parseAiOptionPayload(payload);
+  if (!option) return undefined;
+  const tapped = keyboard?.flat().find((button) => button.callback_data === data);
+  return { answerText: tapped?.text, ...option };
 }
 
 interface DeleteReportLabels {
@@ -189,36 +223,50 @@ export function registerAiRoutes(dispatch: CallbackDispatch, deps: CallbackRoute
   });
 
   // AI ask_user button responses — trigger AI continuation
-  dispatch.set('ai_btn', async (ctx, _payload, _parts, user, data) => {
-    const firstColon = data.indexOf(':');
-    const { answerText, restrictedToUserId } = parseAiBtnPayload(data.slice(firstColon + 1), isGroup(ctx));
-    const lang = (user.language ?? 'en') as Lang;
+  for (const action of [AI_BUTTON_ACTION, AI_OPTION_ACTION]) {
+    dispatch.set(action, async (ctx, _payload, _parts, user, data) => {
+      const tap = readAiButtonTap(data, isGroup(ctx), ctx.message?.replyMarkup?.payload.inline_keyboard);
+      if (!tap) {
+        cmdLogger.warn({ userId: user.telegram_id, action }, 'ask_user button data is malformed');
+        await ctx.answer();
+        return;
+      }
+      const { answerText, restrictedToUserId } = tap;
+      const lang = (user.language ?? 'en') as Lang;
 
-    // In groups, only the user who triggered the question can answer
-    const clickerId = ctx.from.id;
-    if (restrictedToUserId !== undefined && clickerId !== restrictedToUserId) {
-      await ctx.answer({ text: t(lang).callbackErrors.notYourQuestion, show_alert: false });
-      return;
-    }
+      // In groups, only the user who triggered the question can answer
+      const clickerId = ctx.from.id;
+      if (restrictedToUserId !== undefined && clickerId !== restrictedToUserId) {
+        await ctx.answer({ text: t(lang).callbackErrors.notYourQuestion, show_alert: false });
+        return;
+      }
 
-    await ctx.answer();
-    // Keep the question: after a destructive confirmation it is the user's only record of
-    // what they agreed to. Appending at the end leaves the entity offsets valid.
-    const question = ctx.message?.text ?? '';
-    // A later tap from a client that still shows the buttons finds an answer already recorded,
-    // the same option or another one: the AI must not get a second answer (a destructive
-    // confirmation would run again, or run after the user declined it).
-    if (/(?:^|\n\n)✅ [^\n]*$/.test(question)) {
-      cmdLogger.info({ userId: user.telegram_id }, 'ai_btn tap on an already answered question ignored');
-      return;
-    }
-    const recorded = await recordAskUserAnswer(ctx, question, answerText);
-    if (!recorded) return;
-    const cbChatId = ctx.chatId;
-    if (onAiButtonClick && cbChatId) {
-      onAiButtonClick(user.telegram_id, cbChatId, answerText).catch((e) => {
-        cmdLogger.error({ err: e }, 'AI button continuation failed');
-      });
-    }
-  });
+      // Keep the question: after a destructive confirmation it is the user's only record of
+      // what they agreed to. Appending at the end leaves the entity offsets valid.
+      const question = ctx.message?.text ?? '';
+      // A later tap from a client that still shows the buttons finds an answer already recorded,
+      // the same option or another one: the AI must not get a second answer (a destructive
+      // confirmation would run again, or run after the user declined it). Answering removes the
+      // keyboard, so a late `ai_opt` tap has no label to read: this test comes before that one.
+      if (/(?:^|\n\n)✅ [^\n]*$/.test(question)) {
+        await ctx.answer();
+        cmdLogger.info({ userId: user.telegram_id }, 'ai_btn tap on an already answered question ignored');
+        return;
+      }
+      if (answerText === undefined) {
+        cmdLogger.warn({ userId: user.telegram_id }, 'ai_opt tap found no matching button in the tapped message');
+        await ctx.answer({ text: t(lang).callbackErrors.unavailable, show_alert: true });
+        return;
+      }
+      await ctx.answer();
+      const recorded = await recordAskUserAnswer(ctx, question, answerText);
+      if (!recorded) return;
+      const cbChatId = ctx.chatId;
+      if (onAiButtonClick && cbChatId) {
+        onAiButtonClick(user.telegram_id, cbChatId, answerText).catch((e) => {
+          cmdLogger.error({ err: e }, 'AI button continuation failed');
+        });
+      }
+    });
+  }
 }
