@@ -1,13 +1,26 @@
-/** Run-local mutation evidence. Receipts describe attempts, not durable operation intent. */
-import { type Messages, t, toLang } from '../../config/constants.ts';
+/**
+ * Run-local mutation evidence. It decides whether the model's own text may stand (a failed,
+ * skipped, unconfirmed or undelivered write means it may not) and supplies the receipt that
+ * replaces it (see write-receipt.ts). Receipts describe this run's attempts, not durable intent.
+ */
 import { EVENT_UPDATE_FIELDS, UNRESOLVED_PLACE } from '../../database/repositories/event.repository.ts';
+import { extractEventSummaries } from './event-summaries.ts';
 import { normalizeNumericId } from './numeric-id.ts';
 import { DELIVERING_TOOLS, type ExecutorDisposition, isMutationTool, SILENT_TOOLS } from './tool-executor.ts';
 import type { ToolResult } from './types.ts';
+import {
+  type EventRef,
+  type Invitee,
+  type KnownEvent,
+  type ReceiptView,
+  renderReceipt,
+  type WriteOutcome,
+} from './write-receipt.ts';
 
 const targets = {
   delete_event: ['event_id', 'scope', 'owner_id'],
   update_event: ['event_id', 'scope', 'owner_id'],
+  // No owner_id: event ids are global, so a retry that adds the calendar owner is the same invitation.
   send_invitation: ['event_id', 'invitee_id', 'invitee_username'],
 } satisfies { [operation: string]: string[] };
 /** Fields update_event can change; the confirmed place is set only by the creator's tap or pin (#620). */
@@ -17,9 +30,9 @@ const updateFields = [...EVENT_UPDATE_FIELDS, 'location_abstract'].filter(
 function isTargetOperation(operation: string): operation is keyof typeof targets {
   return Object.hasOwn(targets, operation);
 }
-function safeId(value: unknown): string | null {
+function positiveId(value: unknown): number | null {
   const id = normalizeNumericId(value);
-  return typeof id === 'number' && Number.isSafeInteger(id) ? `#${id}` : null;
+  return typeof id === 'number' && Number.isSafeInteger(id) && id > 0 ? id : null;
 }
 
 /**
@@ -34,52 +47,52 @@ function attemptIdentity(operation: string, fields: object, attempt: number): nu
     return [field, field.endsWith('_id') ? normalizeNumericId(value) : value];
   });
 }
-/** The `#id / #id` tail of a receipt line, from whichever id fields the call carried. */
-function targetLabel(fields: object): string {
-  return ['event_id', 'invitee_id', 'id']
-    .map((field) => safeId(Reflect.get(fields, field)))
-    .filter((id) => id !== null)
-    .join(' / ');
-}
 /** update_event is judged field by field; the fields the call actually set. */
 function requestedUpdateFields(operation: string, fields: object): string[] {
   if (operation !== 'update_event') return [];
   return updateFields.filter((field) => Reflect.get(fields, field) !== undefined);
 }
 
-interface WriteOutcome {
-  operation: string;
-  target: string;
-  field?: string;
-  success: boolean;
-  disposition: ExecutorDisposition;
-  mutationState?: ToolResult['mutationState'];
-  effect?: ToolResult['effect'];
-  attempt: number;
+/** Who a send_invitation call named: the numeric id wins over a username, as in the identity. */
+function inviteeOf(fields: object): Invitee | null {
+  const id = positiveId(Reflect.get(fields, 'invitee_id'));
+  if (id !== null) return { id, username: null };
+  const username: unknown = Reflect.get(fields, 'invitee_username');
+  const name = typeof username === 'string' ? username.trim().replace(/^@/, '') : '';
+  return /^\w{1,64}$/.test(name) ? { id: null, username: name } : null;
 }
-type WriteOutcomeText = Messages['writeOutcomes'];
 
-/** The receipt line for a write that carries a delivery or attendance effect; null for a plain write. */
-function effectDetail(effect: WriteOutcome['effect'], tr: WriteOutcomeText): string | null {
-  if (effect?.kind === 'invitation') {
-    if (effect.delivery === 'delivered') return tr.invitationDelivered;
-    return effect.delivery === 'manual_forward' ? tr.invitationManual : tr.invitationFailed;
-  }
-  if (effect?.kind === 'attendance_declined') return tr.attendanceDeclined;
-  return null;
+/** The event a create asked for, from its own input (a failed create returns no event). */
+function requestedEvent(fields: object): EventRef | null {
+  const title: unknown = Reflect.get(fields, 'title');
+  if (typeof title !== 'string' || !title.trim()) return null;
+  const start: unknown = Reflect.get(fields, 'start_at');
+  return {
+    title: title.trim(),
+    day: null,
+    time: null,
+    startAt: typeof start === 'string' ? start : null,
+    allDay: Reflect.get(fields, 'all_day') === true,
+  };
 }
-/** The receipt line for a plain write: status, operation, target, changed field, and why it did not land. */
-function plainDetail(outcome: WriteOutcome, tr: WriteOutcomeText, hideTargets: boolean): string {
-  const { operation, target, field, success, disposition, mutationState } = outcome;
-  const label = Object.hasOwn(tr.operations, operation) ? Reflect.get(tr.operations, operation) : tr.write;
-  const fieldLabel = field ? ` (${Object.hasOwn(tr.fields, field) ? Reflect.get(tr.fields, field) : tr.field})` : '';
-  const status = success ? tr.completed : mutationState === 'uncertain' ? tr.uncertain : tr.notCompleted;
-  const reason = disposition === 'skipped' ? tr.skipped : mutationState === 'not_applied' ? tr.notApplied : tr.failed;
-  return `${status}: ${label}${!hideTargets && target ? ` ${target}` : ''}${fieldLabel}${success ? '' : ` — ${reason}`}`;
+
+/** The same requested event up to case and spacing of the title, the start instant and the calendar. */
+function createKeyOf(ref: EventRef | null, owner: number | null): string | null {
+  if (!ref) return null;
+  const startMs = ref.startAt === null ? Number.NaN : Date.parse(ref.startAt);
+  const title = ref.title.replace(/\s+/g, ' ').toLocaleLowerCase();
+  return JSON.stringify([title, Number.isFinite(startMs) ? startMs : ref.startAt, ref.allDay, owner]);
+}
+
+/** A write that failed and may still have happened, or whose result was never known. */
+function endedUnknown(outcome: WriteOutcome): boolean {
+  return !outcome.success && outcome.disposition !== 'skipped' && outcome.mutationState !== 'not_applied';
 }
 
 export class WriteOutcomes {
   private readonly outcomes = new Map<string, WriteOutcome>();
+  /** Every event this run's successful results carried, so a later write can be named by its title. */
+  private readonly events = new Map<number, KnownEvent>();
   private attempts = 0;
   mayHaveMutated = false;
   /** A rendered image reached the chat. */
@@ -101,27 +114,73 @@ export class WriteOutcomes {
   constructor(private readonly writes: ReadonlySet<string> = new Set(Object.keys(targets))) {}
 
   record(operation: string, input: unknown, result: ToolResult & { disposition: ExecutorDisposition }): void {
-    this.noteTurnEffects(operation, result);
-    if (!this.writes.has(operation) || !isMutationTool(operation, input) || result.disposition === 'waiting') return;
     const fields = typeof input === 'object' && input !== null ? input : {};
+    this.noteTurnEffects(operation, result);
+    this.noteEvents(fields, result);
+    if (!this.writes.has(operation) || !isMutationTool(operation, input) || result.disposition === 'waiting') return;
+    const success = result.disposition === 'executed' && result.success;
+    const owner = positiveId(Reflect.get(fields, 'owner_id'));
+    const requested = operation === 'create_event' ? requestedEvent(fields) : null;
     const attempt = ++this.attempts;
     const identity = attemptIdentity(operation, fields, attempt);
-    const target = targetLabel(fields);
-    const requested = requestedUpdateFields(operation, fields);
-    for (const field of requested.length ? requested : [undefined]) {
-      const key = JSON.stringify([operation, identity, field]);
-      if (result.disposition === 'skipped' && this.outcomes.has(key)) continue;
-      this.outcomes.set(key, {
-        operation,
-        target,
-        field,
-        attempt,
-        success: result.disposition === 'executed' && result.success,
-        disposition: result.disposition,
-        mutationState: result.mutationState,
-        effect: result.effect,
-      });
+    const outcome: WriteOutcome = {
+      operation,
+      eventId: positiveId(Reflect.get(fields, 'event_id')) ?? (success ? this.createdEventId(operation, result) : null),
+      requested,
+      owner,
+      invitee: operation === 'send_invitation' ? inviteeOf(fields) : null,
+      success,
+      disposition: result.disposition,
+      mutationState: result.mutationState,
+      effect: result.effect,
+      unknownRetried: false,
+      createKey: createKeyOf(requested, owner),
+    };
+    if (this.foldCreateAttempt(outcome)) return;
+    this.storeByField(outcome, identity, requestedUpdateFields(operation, fields));
+  }
+
+  /** Keeps the outcome once per written field; a skipped repeat of a recorded write adds nothing. */
+  private storeByField(outcome: WriteOutcome, identity: number | unknown[], requestedFields: string[]): void {
+    for (const field of requestedFields.length ? requestedFields : [undefined]) {
+      const key = JSON.stringify([outcome.operation, identity, field]);
+      const earlier = this.outcomes.get(key);
+      if (outcome.disposition === 'skipped' && earlier) continue;
+      const retriedAfterUnknown =
+        outcome.operation === 'send_invitation' &&
+        outcome.success &&
+        earlier !== undefined &&
+        (endedUnknown(earlier) || earlier.unknownRetried);
+      this.outcomes.set(key, { ...outcome, field, unknownRetried: outcome.unknownRetried || retriedAfterUnknown });
     }
+  }
+
+  /** The id of the event a successful create returned. */
+  private createdEventId(operation: string, result: ToolResult): number | null {
+    return operation === 'create_event' ? (extractEventSummaries(result.data)?.[0]?.id ?? null) : null;
+  }
+
+  /**
+   * A create has no target to match a retry by, so the same requested event decides. A later
+   * success replaces the failures of that event (an unknown one leaves a duplicate warning); a later
+   * failed or skipped try at an event that already exists adds nothing, unless its result is
+   * unknown, when the existing one may now be there twice. Returns true when the attempt is folded away.
+   */
+  private foldCreateAttempt(attempt: WriteOutcome): boolean {
+    if (attempt.createKey === null) return false;
+    const same = [...this.outcomes].filter(([, outcome]) => outcome.createKey === attempt.createKey);
+    if (!attempt.success) {
+      const settled = same.find(([, outcome]) => outcome.success)?.[1];
+      if (!settled) return false;
+      if (endedUnknown(attempt)) settled.unknownRetried = true;
+      return true;
+    }
+    for (const [key, earlier] of same) {
+      if (earlier.success) continue;
+      this.outcomes.delete(key);
+      if (endedUnknown(earlier) || earlier.unknownRetried) attempt.unknownRetried = true;
+    }
+    return false;
   }
 
   /** Run-wide flags a tool result sets whether or not it is a recorded write: speech question, mutation, delivery. */
@@ -135,36 +194,41 @@ export class WriteOutcomes {
     } else if (SILENT_TOOLS.has(operation) && sent) this.reacted = true;
   }
 
-  finalNotice(language: string, hideTargets = false, interrupted = false): string | null {
+  /** Remembers the events a successful result carried (title, local start, calendar) to name later writes. */
+  private noteEvents(input: object, result: ToolResult & { disposition: ExecutorDisposition }): void {
+    if (result.disposition !== 'executed' || !result.success) return;
+    const named = positiveId(Reflect.get(input, 'owner_id'));
+    for (const event of extractEventSummaries(result.data) ?? []) {
+      this.events.set(event.id, {
+        title: event.title,
+        day: event.date,
+        time: event.all_day ? null : (event.time ?? null),
+        startAt: null,
+        allDay: event.all_day,
+        owner: named ?? this.events.get(event.id)?.owner ?? null,
+      });
+    }
+  }
+
+  /**
+   * The receipt that replaces the model's text, or null when its text may stand: nothing failed,
+   * was skipped, left unconfirmed, declined or went undelivered. A failure a later write of the
+   * same target fixed is no longer in the ledger.
+   */
+  finalNotice(view: ReceiptView, interrupted = false): string | null {
     const needsGuard = [...this.outcomes.values()].some(
       (outcome) =>
         !outcome.success ||
+        outcome.unknownRetried ||
         outcome.effect?.kind === 'attendance_declined' ||
         (outcome.effect?.kind === 'invitation' && outcome.effect.delivery !== 'delivered'),
     );
     if (!interrupted && !needsGuard) return null;
-    return this.describe(language, hideTargets, interrupted);
+    return renderReceipt([...this.outcomes.values()], this.events, view, interrupted);
   }
 
   /** Every recorded write, clean successes included — for a turn the model left without an answer. */
-  summary(language: string, hideTargets: boolean): string | null {
-    return this.describe(language, hideTargets, false);
-  }
-
-  private describe(language: string, hideTargets: boolean, interrupted: boolean): string | null {
-    const outcomes = [...this.outcomes.values()];
-    // Attempt framing is useful only when something actually failed/skipped and
-    // a later receipt may correct it. On a clean success (including an
-    // interrupted run where writes already landed) it reads like internal debug
-    // output and replaced the normal conversational answer in production.
-    const frameAttempts = outcomes.some((outcome) => !outcome.success || outcome.disposition === 'skipped');
-    const tr = t(toLang(language)).writeOutcomes;
-    const lines = outcomes.map((outcome) => {
-      const detail = effectDetail(outcome.effect, tr) ?? plainDetail(outcome, tr, hideTargets);
-      return frameAttempts ? `${tr.attempt(outcome.attempt)}: ${detail}` : detail;
-    });
-    if (frameAttempts && outcomes.length) lines.unshift(tr.attempts);
-    if (interrupted) lines.push(tr.interrupted);
-    return lines.join('\n') || null;
+  summary(view: ReceiptView): string | null {
+    return renderReceipt([...this.outcomes.values()], this.events, view, false);
   }
 }
