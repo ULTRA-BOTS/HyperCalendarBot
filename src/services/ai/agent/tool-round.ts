@@ -138,7 +138,7 @@ async function executeFresh(
       'Tool call complete',
     );
   }
-  ledger.writeOutcomes.record(tc.name, input, toolResult);
+  ledger.writeOutcomes.record(tc.name, input, toolResult, ctx.isGroup);
 
   // Record dedup key only after a successful execution — failed calls
   // must not block retries with a synthetic DUPLICATE result.

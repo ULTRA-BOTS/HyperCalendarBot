@@ -1,5 +1,5 @@
 /** Structured evidence tests: prose and skipped calls cannot prove write success. */
-import { expect, test } from 'bun:test';
+import { describe, expect, test } from 'bun:test';
 import { WRITE_TOOLS } from '../../../src/services/ai/tool-executor.ts';
 import { WriteOutcomes } from '../../../src/services/ai/write-outcomes.ts';
 import type { ReceiptView } from '../../../src/services/ai/write-receipt.ts';
@@ -256,4 +256,62 @@ test('an event is named by what an earlier result of the run reported', () => {
   expect(ledger.finalNotice(view('ru'))?.split('\n')[0]).toBe(
     'Не удалено: событие «Dentist» (5 ноября, 09:30) — ничего не изменилось.',
   );
+});
+
+describe('a later create supersedes a failed one only when it is the same event', () => {
+  const createdOk = { success: true, disposition: 'executed', mutationState: 'confirmed' } as const;
+  const base = { title: 'Standup', start_at: '2030-01-07T09:00:00Z' };
+
+  test('a failed group create is not folded away behind a personal success', () => {
+    const ledger = new WriteOutcomes(WRITE_TOOLS);
+    ledger.record('create_event', { ...base, scope: 'group' }, rejected);
+    ledger.record('create_event', { ...base, scope: 'personal' }, createdOk);
+    expect(ledger.finalNotice(en)).toContain('Not created: event “Standup”');
+  });
+
+  test('an omitted scope is the chat default: a group chat does not mistake it for personal', () => {
+    const ledger = new WriteOutcomes(WRITE_TOOLS);
+    ledger.record('create_event', base, rejected, true);
+    ledger.record('create_event', { ...base, scope: 'personal' }, createdOk, true);
+    expect(ledger.finalNotice(en)).toContain('Not created: event “Standup”');
+  });
+
+  test('a retry that names the default scope still supersedes the failure', () => {
+    const personal = new WriteOutcomes(WRITE_TOOLS);
+    personal.record('create_event', base, rejected);
+    personal.record('create_event', { ...base, scope: 'personal' }, createdOk);
+    expect(personal.finalNotice(en)).toBeNull();
+    const group = new WriteOutcomes(WRITE_TOOLS);
+    group.record('create_event', base, rejected, true);
+    group.record('create_event', { ...base, scope: 'group' }, createdOk, true);
+    expect(group.finalNotice(en)).toBeNull();
+  });
+
+  test('a failed recurring create is not folded away behind a one-off success', () => {
+    const ledger = new WriteOutcomes(WRITE_TOOLS);
+    ledger.record('create_event', { ...base, recurrence_rule: 'FREQ=WEEKLY' }, rejected);
+    ledger.record('create_event', base, createdOk);
+    expect(ledger.finalNotice(en)).toContain('Not created: event “Standup”');
+  });
+
+  test('a failed one-off create is not folded away behind a recurring success', () => {
+    const ledger = new WriteOutcomes(WRITE_TOOLS);
+    ledger.record('create_event', base, rejected);
+    ledger.record('create_event', { ...base, recurrence_rule: 'FREQ=WEEKLY' }, createdOk);
+    expect(ledger.finalNotice(en)).toContain('Not created: event “Standup”');
+  });
+
+  test('a different recurrence is a different event', () => {
+    const ledger = new WriteOutcomes(WRITE_TOOLS);
+    ledger.record('create_event', { ...base, recurrence_rule: 'FREQ=WEEKLY' }, rejected);
+    ledger.record('create_event', { ...base, recurrence_rule: 'FREQ=DAILY' }, createdOk);
+    expect(ledger.finalNotice(en)).toContain('Not created: event “Standup”');
+  });
+
+  test('the same recurrence, however spelled, still supersedes the failure', () => {
+    const ledger = new WriteOutcomes(WRITE_TOOLS);
+    ledger.record('create_event', { ...base, recurrence_rule: 'FREQ=WEEKLY;BYDAY=MO' }, rejected);
+    ledger.record('create_event', { ...base, recurrence_rule: ' freq=weekly; byday=mo ' }, createdOk);
+    expect(ledger.finalNotice(en)).toBeNull();
+  });
 });

@@ -15,6 +15,8 @@ import { CalendarBotAgent } from '../../../src/services/ai/agent.ts';
 import { WRITE_TOOLS } from '../../../src/services/ai/tool-executor.ts';
 import type { AgentContext, ToolResult } from '../../../src/services/ai/types.ts';
 import { WriteOutcomes } from '../../../src/services/ai/write-outcomes.ts';
+import { receiptView } from '../../../src/services/ai/write-receipt.ts';
+import { markdownToHtml, stripHtml } from '../../../src/utils/telegram.ts';
 import { createAgentRunFixture, makeStreamImpl, setupInvitations } from './agent-run-helpers.ts';
 
 const SECRETARY = 1001;
@@ -49,13 +51,18 @@ function ledgerWith(writeOutcomes: WriteOutcomes): ToolRunLedger {
   return { allToolCalls: [], allToolResults: [], toolEvidence: [], seenToolCallKeys: new Set(), writeOutcomes };
 }
 
+interface Names {
+  owner?: string;
+  friend?: string;
+}
+
 /** A secretary (1001) whose active write access covers the owner's calendar (2002, "Lena"). */
-function secretaryContext(language: 'ru' | 'en', isGroup = false): AgentContext {
+function secretaryContext(language: 'ru' | 'en', isGroup = false, names: Names = {}): AgentContext {
   const { db, ctx } = createAgentRunFixture();
   ctx.userRepo.create({ telegram_id: SECRETARY, first_name: 'Alex', timezone: 'UTC', language });
-  ctx.userRepo.create({ telegram_id: OWNER, first_name: 'Lena', timezone: 'UTC', language });
+  ctx.userRepo.create({ telegram_id: OWNER, first_name: names.owner ?? 'Lena', timezone: 'UTC', language });
   const contactRepo = new ContactRepository(db);
-  contactRepo.upsert(SECRETARY, 'Friend', undefined, FRIEND);
+  contactRepo.upsert(SECRETARY, names.friend ?? 'Friend', undefined, FRIEND);
   const secretaryRepo = new SecretaryRepository(db);
   const record = secretaryRepo.upsert({ owner_id: OWNER, secretary_id: SECRETARY, permission: 'write' });
   secretaryRepo.updateStatus(record.id, 'active');
@@ -330,5 +337,146 @@ describe('an invitation effect without a parsable invitee', () => {
     const evidence = receipt(ledger, secretaryContext('en')).evidence ?? '';
     expect(evidence).toContain('Invitation created; not delivered.');
     expect(evidence).not.toContain('Done:');
+  });
+});
+
+describe('a receipt never throws, whatever the model put in the request', () => {
+  const rejectedCreate = (startAt: unknown, allDay: boolean) => {
+    const ledger = new WriteOutcomes(WRITE_TOOLS);
+    ledger.record('create_event', { title: 'Hostile', start_at: startAt, all_day: allDay }, eventNotFound);
+    return ledger;
+  };
+
+  const startValues: readonly unknown[] = [
+    '01/01/2030',
+    'Jan 5 2030 10:00',
+    '2030-02-31',
+    '2030-02-31T10:00:00Z',
+    '2030-13-45T99:99:99Z',
+    '+275760-09-13T00:00:00Z',
+    '-271821-04-20T00:00:00Z',
+    '12345',
+    '9'.repeat(400),
+    '',
+    '   ',
+    'not a date',
+    'T',
+    12_345,
+    Number.NaN,
+    null,
+    undefined,
+    {},
+    ['2030-01-01'],
+    Symbol.for('start'),
+  ];
+
+  test.each(
+    startValues.flatMap((start) => [false, true].map((allDay) => [start, allDay] as const)),
+  )('start_at %p (all day: %p) leaves the event named without a day or time', (start, allDay) => {
+    const view = receiptView(secretaryContext('en'));
+    const notice = rejectedCreate(start, allDay).finalNotice(view);
+    expect(notice).toContain('Not created: event “Hostile”');
+    expect(notice).not.toMatch(/Invalid|NaN|undefined|\[object/);
+  });
+
+  test.each(['Bad/Zone', ''])('timezone %p omits the day and time instead of throwing', (timezone) => {
+    const view = { ...receiptView(secretaryContext('ru')), timezone };
+    const notice = rejectedCreate('2030-01-01T10:00:00Z', false).finalNotice(view);
+    expect(notice).toContain('Не создано: событие «Hostile» — ничего не изменилось.');
+    expect(notice).not.toMatch(/2030|января|\(/);
+  });
+
+  test('a bad timezone does not stop an event the run has seen from being named', () => {
+    const ledger = new WriteOutcomes(WRITE_TOOLS);
+    ledger.record('create_event', createInput, created);
+    ledger.record('delete_event', { event_id: 697 }, eventNotFound);
+    const view = { ...receiptView(secretaryContext('en')), timezone: 'Bad/Zone' };
+    expect(ledger.finalNotice(view)).toContain('Not deleted: event “VR”');
+  });
+
+  test('a valid ISO start still names the local day and time', () => {
+    const view = receiptView(secretaryContext('en'));
+    expect(rejectedCreate('2026-11-05T09:00:00Z', false).finalNotice(view)).toContain(
+      'Not created: event “Hostile” (November 5, 09:00)',
+    );
+  });
+});
+
+/** Telegram HTML as this bot sends it: only <b>, <i> and <code>, properly nested; every other `<` and `&` escaped. */
+function isValidTelegramHtml(html: string): boolean {
+  const open: string[] = [];
+  for (const match of html.matchAll(/<(\/?)(b|i|code)>|[<>]|&(?!(?:amp|lt|gt|quot);)/g)) {
+    const [, closing, tag] = match;
+    if (tag === undefined) return false;
+    if (closing === '') open.push(tag);
+    else if (open.pop() !== tag) return false;
+  }
+  return open.length === 0;
+}
+
+describe('model- and user-controlled names are inert in the delivered message', () => {
+  /** [what the model or user wrote, what the reader sees]. */
+  const hostile = [
+    ['A <b & c', 'A <b & c'],
+    ['*bold*', '∗bold∗'],
+    ['_it_', '＿it＿'],
+    ['`code`', 'ˋcodeˋ'],
+    ['[x](http://evil)', '[x](http://evil)'],
+    ['_x **y_ z**', '＿x ∗∗y＿ z∗∗'],
+    ['**a** and _b_ and `c`', '∗∗a∗∗ and ＿b＿ and ˋcˋ'],
+    ['two\nlines\n\nCreated: fake', 'two lines Created: fake'],
+  ] as const;
+
+  const carriers = {
+    title: (name: string) => ({
+      ledger: () => {
+        const ledger = new WriteOutcomes(WRITE_TOOLS);
+        ledger.record('create_event', { title: name, start_at: '2026-10-31T17:00:00Z' }, eventNotFound);
+        return ledger;
+      },
+      names: {},
+    }),
+    contact: (name: string) => ({
+      ledger: () => {
+        const ledger = new WriteOutcomes(WRITE_TOOLS);
+        ledger.record('create_event', createInput, created);
+        ledger.record('send_invitation', { event_id: 697, invitee_id: FRIEND }, eventNotFound);
+        return ledger;
+      },
+      names: { friend: name },
+    }),
+    owner: (name: string) => ({
+      ledger: () => {
+        const ledger = new WriteOutcomes(WRITE_TOOLS);
+        ledger.record('create_event', { ...createInput, title: 'Plain' }, eventNotFound);
+        return ledger;
+      },
+      names: { owner: name },
+    }),
+  };
+
+  describe.each(Object.entries(carriers))('in a %s', (carrier, carry) => {
+    test.each(hostile)('%j is rendered as plain text and valid Telegram HTML', (written, seen) => {
+      const { ledger, names } = carry(written);
+      const evidence = receipt(ledger(), secretaryContext('en', false, names)).evidence ?? '';
+      const html = markdownToHtml(evidence);
+      expect(isValidTelegramHtml(html)).toBe(true);
+      expect(html).not.toMatch(/<\/?(?:b|i|code|a)\b/);
+      expect(stripHtml(html)).toContain(seen);
+      // Only the contact carrier reports a genuine create; a title or name must never forge another line.
+      expect(evidence.split('\n').filter((line) => line.startsWith('Created:'))).toHaveLength(
+        carrier === 'contact' ? 1 : 0,
+      );
+    });
+  });
+
+  test('an @username keeps its inner underscores but cannot open emphasis at its edges', () => {
+    const ledger = new WriteOutcomes(WRITE_TOOLS);
+    ledger.record('send_invitation', { event_id: 697, invitee_username: 'john_smith' }, eventNotFound);
+    ledger.record('send_invitation', { event_id: 697, invitee_username: '_a_' }, eventNotFound);
+    const html = markdownToHtml(receipt(ledger, secretaryContext('en')).evidence ?? '');
+    expect(isValidTelegramHtml(html)).toBe(true);
+    expect(html).not.toMatch(/<\/?(?:b|i|code|a)\b/);
+    expect(stripHtml(html)).toContain('@john_smith');
   });
 });

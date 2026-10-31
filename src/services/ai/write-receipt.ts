@@ -50,7 +50,7 @@ export interface WriteOutcome {
   effect?: ToolResult['effect'];
   /** An earlier try at this same write ended unknown: this success may have been written twice. */
   unknownRetried: boolean;
-  /** Same event for a create: normalized title, start and calendar. Null for any other write. */
+  /** Same event for a create: normalized title, start, calendar (owner and scope) and recurrence. Null for any other write. */
   createKey: string | null;
 }
 
@@ -61,15 +61,35 @@ export interface ReceiptView {
   hideTargets: boolean;
   requesterId: number;
   now: Date;
-  /** A name the requester may be shown for this person, or null. */
+  /** A name the requester may be shown for this person, or null. Already inert (see `inert`). */
   personLabel: (person: Invitee) => string | null;
-  /** The name of a calendar the requester manages as an active secretary, or null. */
+  /** The name of a calendar the requester manages as an active secretary, or null. Already inert. */
   calendarOwnerName: (ownerId: number) => string | null;
 }
 
+/**
+ * Text the model or another user wrote, made safe for the one renderer the receipt goes through
+ * (TelegramStreamWriter -> markdownToHtml). That renderer already HTML-escapes `<`, `>` and `&`, so
+ * escaping them here would show "&amp;"; it has no way to escape `*`, `_` and backticks, so a
+ * title like "_a **b_ c**" would come out as overlapping tags that Telegram rejects, and the
+ * receipt would never arrive. Those characters become look-alikes, and line breaks collapse so
+ * a title cannot pass itself off as another receipt line.
+ */
+function inert(text: string): string {
+  return text.replace(/\s+/g, ' ').trim().replace(/\*/g, '∗').replace(/_/g, '＿').replace(/`/g, 'ˋ');
+}
+
 function cleanName(value: string | null | undefined): string | null {
-  const name = value?.replace(/\s+/g, ' ').trim().slice(0, 40);
+  const name = value ? inert(value).slice(0, 40) : '';
   return name || null;
+}
+
+/**
+ * A username is only `\w` characters, so an underscore inside it can neither open nor close
+ * emphasis; only a leading or trailing run can, and those are the ones swapped.
+ */
+function inertUsername(username: string): string {
+  return username.replace(/^_+|_+$/g, (run) => '＿'.repeat(run.length));
 }
 
 export function receiptView(ctx: AgentContext): ReceiptView {
@@ -87,7 +107,7 @@ export function receiptView(ctx: AgentContext): ReceiptView {
       }
       if (username === null) return null;
       const contact = ctx.contactRepo?.findByUsername(requesterId, username);
-      return cleanName(contact?.name) ?? `@${username}`;
+      return cleanName(contact?.name) ?? `@${inertUsername(username)}`;
     },
     calendarOwnerName: (ownerId) => {
       const access = ctx.secretary?.secretaryRepo.findByOwnerAndSecretary(ownerId, requesterId);
@@ -128,26 +148,53 @@ function inviteStandingOf(outcome: WriteOutcome): InviteStanding {
   return outcome.effect.delivery === 'manual_forward' ? 'manual' : 'undelivered';
 }
 
+const ISO_DAY = /^\d{4}-\d{2}-\d{2}$/;
+const CLOCK_TIME = /^\d{2}:\d{2}$/;
+
+/** A real calendar date in `YYYY-MM-DD` form: "2030-02-31" and "01/01/2030" are not. */
+function isIsoDay(day: string): boolean {
+  const ms = Date.parse(`${day}T00:00:00Z`);
+  return ISO_DAY.test(day) && Number.isFinite(ms) && new Date(ms).toISOString().startsWith(day);
+}
+
+/** The event's local day and time: as reported, or read from the raw start a create asked for. */
+function localDayTime(ref: EventRef, timezone: string): { day: string | null; time: string | null } {
+  if (ref.day !== null || ref.startAt === null) return { day: ref.day, time: ref.time };
+  const ms = Date.parse(ref.startAt);
+  if (!Number.isFinite(ms)) return { day: null, time: null };
+  if (!ref.startAt.includes('T') || ref.allDay) return { day: ref.startAt.slice(0, 10), time: null };
+  const local = new TZDate(ms, timezone);
+  const pad = (value: number) => String(value).padStart(2, '0');
+  return {
+    day: `${local.getFullYear()}-${pad(local.getMonth() + 1)}-${pad(local.getDate())}`,
+    time: `${pad(local.getHours())}:${pad(local.getMinutes())}`,
+  };
+}
+
 /** "today, 17:00" / "1 November, 09:00" / "tomorrow", from the event's local day and time. */
-function whenOf(ref: EventRef, view: ReceiptView): string | null {
-  let { day, time } = ref;
-  if (day === null && ref.startAt !== null) {
-    const ms = Date.parse(ref.startAt);
-    if (!Number.isFinite(ms)) return null;
-    if (ref.startAt.includes('T') && !ref.allDay) {
-      const local = new TZDate(ms, view.timezone);
-      day = `${local.getFullYear()}-${String(local.getMonth() + 1).padStart(2, '0')}-${String(local.getDate()).padStart(2, '0')}`;
-      time = `${String(local.getHours()).padStart(2, '0')}:${String(local.getMinutes()).padStart(2, '0')}`;
-    } else day = ref.startAt.slice(0, 10);
-  }
-  if (!day) return null;
+function describeWhen(ref: EventRef, view: ReceiptView): string | null {
+  const { day, time } = localDayTime(ref, view.timezone);
+  if (day === null || !isIsoDay(day)) return null;
   const lang = toLang(view.language);
   const delta = Math.round(
     (Date.parse(`${day}T00:00:00Z`) - Date.parse(`${localToday(view.now, view.timezone).today}T00:00:00Z`)) / DAY_MS,
   );
   const dayText =
     relativeDayWord(t(lang).aiTools.events.emptyAgenda.relativeDay, delta) ?? describeCalendarDay(day, lang).day;
-  return time ? `${dayText}, ${time}` : dayText;
+  return time !== null && CLOCK_TIME.test(time) ? `${dayText}, ${time}` : dayText;
+}
+
+/**
+ * The receipt is the only thing the user reads when the guard fires, and its date comes from a
+ * model-supplied string and a stored timezone: a bad one costs the receipt its day and time,
+ * never the receipt (an invalid zone makes TZDate and Intl throw RangeError).
+ */
+function whenOf(ref: EventRef, view: ReceiptView): string | null {
+  try {
+    return describeWhen(ref, view);
+  } catch {
+    return null;
+  }
 }
 
 interface PlainLine {
@@ -277,7 +324,9 @@ function addOutcome(
   tr: Tr,
 ): void {
   const known = outcome.eventId !== null ? events.get(outcome.eventId) : undefined;
-  const ref = view.hideTargets ? null : (known ?? outcome.requested);
+  const named = known ?? outcome.requested;
+  // Every title in the receipt passes through here: it is the model's text or the user's, never ours.
+  const ref = view.hideTargets || !named ? null : { ...named, title: inert(named.title) };
   if (outcome.operation === 'send_invitation' && outcome.invitee) {
     addInvitation(draft, outcome, outcome.invitee, ref);
     return;

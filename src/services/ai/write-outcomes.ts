@@ -7,6 +7,7 @@ import { EVENT_UPDATE_FIELDS, UNRESOLVED_PLACE } from '../../database/repositori
 import { extractEventSummaries } from './event-summaries.ts';
 import { normalizeNumericId } from './numeric-id.ts';
 import { DELIVERING_TOOLS, type ExecutorDisposition, isMutationTool, SILENT_TOOLS } from './tool-executor.ts';
+import { resolveScope } from './tool-handlers/shared.ts';
 import type { ToolResult } from './types.ts';
 import {
   type EventRef,
@@ -76,12 +77,26 @@ function requestedEvent(fields: object): EventRef | null {
   };
 }
 
-/** The same requested event up to case and spacing of the title, the start instant and the calendar. */
-function createKeyOf(ref: EventRef | null, owner: number | null): string | null {
+/**
+ * The same requested event up to case and spacing of the title, the start instant, the calendar
+ * (owner and personal/group scope) and its recurrence: a failed group or recurring create is not
+ * the one-off personal event that later succeeded, so that success must not fold it away. An
+ * omitted scope means what the chat makes of it, as in the create handler.
+ */
+function createKeyOf(ref: EventRef | null, owner: number | null, fields: object, isGroup: boolean): string | null {
   if (!ref) return null;
   const startMs = ref.startAt === null ? Number.NaN : Date.parse(ref.startAt);
   const title = ref.title.replace(/\s+/g, ' ').toLocaleLowerCase();
-  return JSON.stringify([title, Number.isFinite(startMs) ? startMs : ref.startAt, ref.allDay, owner]);
+  const scope: unknown = Reflect.get(fields, 'scope');
+  const rule: unknown = Reflect.get(fields, 'recurrence_rule');
+  return JSON.stringify([
+    title,
+    Number.isFinite(startMs) ? startMs : ref.startAt,
+    ref.allDay,
+    owner,
+    resolveScope({ scope: typeof scope === 'string' ? scope : undefined }, { isGroup }),
+    typeof rule === 'string' && rule.trim() ? rule.replace(/\s+/g, '').toUpperCase() : null,
+  ]);
 }
 
 /** A write that failed and may still have happened, or whose result was never known. */
@@ -113,7 +128,13 @@ export class WriteOutcomes {
 
   constructor(private readonly writes: ReadonlySet<string> = new Set(Object.keys(targets))) {}
 
-  record(operation: string, input: unknown, result: ToolResult & { disposition: ExecutorDisposition }): void {
+  /** `isGroup`: whether the chat is a group, which decides the scope of a create that names none. */
+  record(
+    operation: string,
+    input: unknown,
+    result: ToolResult & { disposition: ExecutorDisposition },
+    isGroup = false,
+  ): void {
     const fields = typeof input === 'object' && input !== null ? input : {};
     this.noteTurnEffects(operation, result);
     this.noteEvents(fields, result);
@@ -134,7 +155,7 @@ export class WriteOutcomes {
       mutationState: result.mutationState,
       effect: result.effect,
       unknownRetried: false,
-      createKey: createKeyOf(requested, owner),
+      createKey: createKeyOf(requested, owner, fields, isGroup),
     };
     if (this.foldCreateAttempt(outcome)) return;
     this.storeByField(outcome, identity, requestedUpdateFields(operation, fields));
