@@ -23,8 +23,17 @@ interface SendInvitationRecipientInput {
   invitee_username?: string;
 }
 
-/** The model passed a contact_id where a Telegram ID belongs; tell it the right retry. */
-function contactRowIdRejection(ctx: AgentContext, eventId: number, { contact }: ContactRowRecipient): ToolResult {
+/**
+ * The model passed a contact_id where a Telegram ID belongs; tell it the right retry. `forOwner`: a
+ * secretary invites into the owner's calendar, where pick_users does not apply (it invites as whoever
+ * taps it, from their own calendar), so the retry names the exact @username instead.
+ */
+function contactRowIdRejection(
+  ctx: AgentContext,
+  eventId: number,
+  { contact }: ContactRowRecipient,
+  forOwner: boolean,
+): ToolResult {
   const tr = t(ctx.user.language).aiTools.meta;
   const name = contact.preferred_name ?? contact.name;
   if (contact.telegram_id) {
@@ -32,15 +41,26 @@ function contactRowIdRejection(ctx: AgentContext, eventId: number, { contact }: 
       success: false,
       mutationState: 'not_applied',
       error: tr.recipientContactRowId,
-      agentHint: `${contact.id} is the contact_id of "${name}", not a Telegram ID. For "${name}" retry with invitee_id ${contact.telegram_id}; for anyone else use pick_users.`,
+      agentHint: `${contact.id} is the contact_id of "${name}", not a Telegram ID. For "${name}" retry with invitee_id ${contact.telegram_id}; for anyone else ${forOwner ? 'resolve them with find_contact or ask the user for their @username' : 'use pick_users'}.`,
     };
   }
-  const usernameRoute = contact.username ? `invitee_username ${contact.username} or ` : '';
+  // A saved @username is always a valid route; the picker or ask-the-user fallback is added unless the owner's
+  // calendar already has that username to use.
+  const routes = [
+    ...(contact.username ? [`invitee_username ${contact.username}`] : []),
+    ...(contact.username && forOwner
+      ? []
+      : [
+          forOwner
+            ? "an @username the user gives you for that person (pick_users does not work for another person's calendar)"
+            : `pick_users with event_id ${eventId}`,
+        ]),
+  ];
   return {
     success: false,
     mutationState: 'not_applied',
     error: tr.recipientContactWithoutTelegram(name),
-    agentHint: `${contact.id} is the contact_id of "${name}", who has no Telegram ID. Use ${usernameRoute}pick_users with event_id ${eventId}.`,
+    agentHint: `${contact.id} is the contact_id of "${name}", who has no Telegram ID. Use ${routes.join(' or ')}.`,
   };
 }
 
@@ -98,27 +118,31 @@ function pickRecipientForUsername(
   return handlePickUsers({ ...ctx, chatId: ctx.user.telegram_id }, { event_id: eventId, prompt });
 }
 
-function unverifiedRecipientRejection(ctx: AgentContext, recipient: IdentityRecipient): ToolResult {
+function unverifiedRecipientRejection(ctx: AgentContext, recipient: IdentityRecipient, forOwner: boolean): ToolResult {
   const tr = t(ctx.user.language).aiTools.meta;
   return {
     success: false,
     mutationState: 'not_applied',
     error: recipient.reason === 'conflict' ? tr.recipientIdentityConflict : tr.recipientUnverified,
-    agentHint:
-      'Use find_contact, an exact user-provided @username, or pick_users. Do not guess or reuse an unverified recipient ID.',
+    // The picker invites as the person who taps it, from their own calendar only.
+    agentHint: forOwner
+      ? "Use find_contact or an exact user-provided @username; pick_users cannot invite into another person's calendar, so ask the user for that person's @username instead. Do not guess or reuse an unverified recipient ID."
+      : 'Use find_contact, an exact user-provided @username, or pick_users. Do not guess or reuse an unverified recipient ID.',
   };
 }
 
+/** `forOwner`: a secretary invites into the owner's calendar, where the user picker does not apply. */
 export async function rejectUnresolvedRecipient(
   ctx: AgentContext,
   input: SendInvitationRecipientInput,
   recipient: UnresolvedRecipient,
+  forOwner: boolean,
 ): Promise<ToolResult> {
-  if (recipient.reason === 'contact_row_id') return contactRowIdRejection(ctx, input.event_id, recipient);
+  if (recipient.reason === 'contact_row_id') return contactRowIdRejection(ctx, input.event_id, recipient, forOwner);
   const confirmation = await requestRecipientConfirmation(ctx, input, recipient);
   if (confirmation) return confirmation;
-  if ((recipient.reason === 'not_found' || recipient.reason === 'unavailable') && recipient.username) {
+  if (!forOwner && (recipient.reason === 'not_found' || recipient.reason === 'unavailable') && recipient.username) {
     return pickRecipientForUsername(ctx, input.event_id, recipient.reason, recipient.username);
   }
-  return unverifiedRecipientRejection(ctx, recipient);
+  return unverifiedRecipientRejection(ctx, recipient, forOwner);
 }

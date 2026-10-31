@@ -409,6 +409,7 @@ const toolDefinitions: ToolDefinition[] = [
           type: 'string',
           description: 'Telegram @username without @. Resolved automatically when invitee_id is absent.',
         },
+        owner_id: ownerIdProperty,
       },
       required: ['event_id'],
     },
@@ -420,6 +421,7 @@ const toolDefinitions: ToolDefinition[] = [
       type: 'object' as const,
       properties: {
         event_id: { type: 'number', description: 'ID of the event to check invitations for' },
+        owner_id: ownerIdProperty,
       },
       required: ['event_id'],
     },
@@ -671,6 +673,7 @@ const toolDefinitions: ToolDefinition[] = [
       type: 'object' as const,
       properties: {
         invitation_id: { type: 'number', description: 'ID of the invitation to cancel' },
+        owner_id: ownerIdProperty,
       },
       required: ['invitation_id'],
     },
@@ -683,6 +686,7 @@ const toolDefinitions: ToolDefinition[] = [
       properties: {
         invitation_id: { type: 'number', description: 'ID of the invitation to resend' },
         invitee_username: { type: 'string', description: 'Telegram @username without @, if known.' },
+        owner_id: ownerIdProperty,
       },
       required: ['invitation_id'],
     },

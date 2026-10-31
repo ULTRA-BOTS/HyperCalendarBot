@@ -26,7 +26,9 @@ import { HolidayService } from '../../../src/services/holiday/holiday-service.ts
  * tokenizer: for this mix of JSON and Cyrillic the estimator reads high. Read the
  * budgets as "no bigger than today", never as "fits in provider X".
  */
-const TOOL_CATALOG_CHAR_BUDGET = 36_000;
+// 36_000 -> 36_500 (2026-10-31): owner_id on send/cancel/resend_invitation and get_invitation_status (~450
+// chars) so a secretary can invite into a calendar they manage; the budget still sits just above the size.
+const TOOL_CATALOG_CHAR_BUDGET = 36_500;
 const TOOL_CATALOG_TOKEN_BUDGET = 10_500;
 /**
  * The catalog is the largest part of a request but not the whole of it: the
