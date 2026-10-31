@@ -23,7 +23,9 @@ import { cmdLogger } from '../../../utils/logger.ts';
 import { isGroup } from '../../group-context.ts';
 import type { BotCallbackContext } from '../../types.ts';
 import { continueWithAgent } from '../agent-continuation.ts';
-import type { CallbackDispatch, CallbackRouteDeps } from './types.ts';
+import type { CallbackDispatch, CallbackHandlerOpts, CallbackRouteDeps } from './types.ts';
+
+type CallbackHandler = NonNullable<ReturnType<CallbackDispatch['get']>>;
 
 /**
  * Parse ai_btn payload into answer text and optional group restriction.
@@ -81,9 +83,53 @@ interface DeleteReportLabels {
   deleteFailed: (titles: string) => string;
 }
 
+/** Telegram refuses a message over 4096 characters; the "✅ " marker and an ellipsis ride on top of the answer. */
+const MAX_ACKNOWLEDGED_ANSWER_CHARS = 4000;
+
+/**
+ * The answer as shown after "✅ ". One line, because the "already answered" test needs the marker
+ * line to end the text, and short enough to be an acceptable message on its own whatever the label.
+ */
+function acknowledgedAnswer(answerText: string): string {
+  const oneLine = answerText.replace(/\s*[\r\n]+\s*/g, ' ');
+  return oneLine.length > MAX_ACKNOWLEDGED_ANSWER_CHARS
+    ? `${oneLine.slice(0, MAX_ACKNOWLEDGED_ANSWER_CHARS)}…`
+    : oneLine;
+}
+
+/** A question whose text already ends in a "✅ answer" line: the edit that records an answer landed. */
+const ANSWERED_QUESTION = /(?:^|\n\n)✅ [^\n]*$/;
+
+const ANSWERED_MEMORY_LIMIT = 1000;
+
+/**
+ * Remembers which question messages were answered, for the taps a client still sends from a message
+ * it shows unanswered (the acknowledgement edit failed, or two taps raced before either edit landed).
+ * Memory only: a restart forgets it, as it forgets the pending AI turn it guards.
+ */
+function createAnsweredMessages() {
+  const answered = new Set<string>();
+  const keyOf = (ctx: BotCallbackContext) =>
+    ctx.message?.id === undefined ? undefined : `${ctx.chatId}:${ctx.message.id}`;
+  return {
+    has: (ctx: BotCallbackContext) => {
+      const key = keyOf(ctx);
+      return key !== undefined && answered.has(key);
+    },
+    add: (ctx: BotCallbackContext) => {
+      const key = keyOf(ctx);
+      if (key === undefined) return;
+      answered.add(key);
+      // Oldest first: a Set iterates in insertion order.
+      const oldest = answered.values().next();
+      if (answered.size > ANSWERED_MEMORY_LIMIT && !oldest.done) answered.delete(oldest.value);
+    },
+  };
+}
+
 async function recordAskUserAnswer(ctx: BotCallbackContext, question: string, answerText: string): Promise<boolean> {
   const entities = ctx.message?.entities?.map((entity) => entity.payload) ?? [];
-  const answered = `✅ ${answerText}`;
+  const answered = `✅ ${acknowledgedAnswer(answerText)}`;
   const kept = question ? `${question}\n\n${answered}` : answered;
   try {
     try {
@@ -124,6 +170,58 @@ async function reportDeleteOutcome(
       .editText(result)
       .catch((err: unknown) => cmdLogger.warn({ err }, 'Failed to edit the delete confirmation'));
   }
+}
+
+/** Handler of both ask_user button forms: records the answer once and hands it to the AI. */
+function createAskUserTapHandler(onAiButtonClick: CallbackHandlerOpts['onAiButtonClick']): CallbackHandler {
+  const answeredMessages = createAnsweredMessages();
+  return async (ctx, _payload, _parts, user, data) => {
+    const tap = readAiButtonTap(data, isGroup(ctx), ctx.message?.replyMarkup?.payload.inline_keyboard);
+    if (!tap) {
+      cmdLogger.warn({ userId: user.telegram_id, action: data.split(':')[0] }, 'ask_user button data is malformed');
+      await ctx.answer();
+      return;
+    }
+    const { answerText, restrictedToUserId } = tap;
+    const lang = (user.language ?? 'en') as Lang;
+
+    // In groups, only the user who triggered the question can answer
+    if (restrictedToUserId !== undefined && ctx.from.id !== restrictedToUserId) {
+      await ctx.answer({ text: t(lang).callbackErrors.notYourQuestion, show_alert: false });
+      return;
+    }
+
+    // Keep the question: after a destructive confirmation it is the user's only record of
+    // what they agreed to. Appending at the end leaves the entity offsets valid.
+    const question = ctx.message?.text ?? '';
+    // A later tap from a client that still shows the buttons finds an answer already recorded,
+    // the same option or another one: the AI must not get a second answer (a destructive
+    // confirmation would run again, or run after the user declined it). The recorded answer is
+    // either the "✅" line of the edited message or, when that edit failed or has not landed yet,
+    // this process's memory of the message. Answering removes the keyboard, so a late `ai_opt`
+    // tap has no label to read: this test comes before that one.
+    if (ANSWERED_QUESTION.test(question) || answeredMessages.has(ctx)) {
+      await ctx.answer();
+      cmdLogger.info({ userId: user.telegram_id }, 'ai_btn tap on an already answered question ignored');
+      return;
+    }
+    if (answerText === undefined) {
+      cmdLogger.warn({ userId: user.telegram_id }, 'ai_opt tap found no matching button in the tapped message');
+      await ctx.answer({ text: t(lang).callbackErrors.unavailable, show_alert: true });
+      return;
+    }
+    // Claimed before the first await: a second tap arriving while the edit is in flight sees it.
+    answeredMessages.add(ctx);
+    await ctx.answer();
+    const recorded = await recordAskUserAnswer(ctx, question, answerText);
+    if (!recorded) return;
+    const cbChatId = ctx.chatId;
+    if (onAiButtonClick && cbChatId) {
+      onAiButtonClick(user.telegram_id, cbChatId, answerText).catch((e) => {
+        cmdLogger.error({ err: e }, 'AI button continuation failed');
+      });
+    }
+  };
 }
 
 export function registerAiRoutes(dispatch: CallbackDispatch, deps: CallbackRouteDeps): void {
@@ -223,50 +321,6 @@ export function registerAiRoutes(dispatch: CallbackDispatch, deps: CallbackRoute
   });
 
   // AI ask_user button responses — trigger AI continuation
-  for (const action of [AI_BUTTON_ACTION, AI_OPTION_ACTION]) {
-    dispatch.set(action, async (ctx, _payload, _parts, user, data) => {
-      const tap = readAiButtonTap(data, isGroup(ctx), ctx.message?.replyMarkup?.payload.inline_keyboard);
-      if (!tap) {
-        cmdLogger.warn({ userId: user.telegram_id, action }, 'ask_user button data is malformed');
-        await ctx.answer();
-        return;
-      }
-      const { answerText, restrictedToUserId } = tap;
-      const lang = (user.language ?? 'en') as Lang;
-
-      // In groups, only the user who triggered the question can answer
-      const clickerId = ctx.from.id;
-      if (restrictedToUserId !== undefined && clickerId !== restrictedToUserId) {
-        await ctx.answer({ text: t(lang).callbackErrors.notYourQuestion, show_alert: false });
-        return;
-      }
-
-      // Keep the question: after a destructive confirmation it is the user's only record of
-      // what they agreed to. Appending at the end leaves the entity offsets valid.
-      const question = ctx.message?.text ?? '';
-      // A later tap from a client that still shows the buttons finds an answer already recorded,
-      // the same option or another one: the AI must not get a second answer (a destructive
-      // confirmation would run again, or run after the user declined it). Answering removes the
-      // keyboard, so a late `ai_opt` tap has no label to read: this test comes before that one.
-      if (/(?:^|\n\n)✅ [^\n]*$/.test(question)) {
-        await ctx.answer();
-        cmdLogger.info({ userId: user.telegram_id }, 'ai_btn tap on an already answered question ignored');
-        return;
-      }
-      if (answerText === undefined) {
-        cmdLogger.warn({ userId: user.telegram_id }, 'ai_opt tap found no matching button in the tapped message');
-        await ctx.answer({ text: t(lang).callbackErrors.unavailable, show_alert: true });
-        return;
-      }
-      await ctx.answer();
-      const recorded = await recordAskUserAnswer(ctx, question, answerText);
-      if (!recorded) return;
-      const cbChatId = ctx.chatId;
-      if (onAiButtonClick && cbChatId) {
-        onAiButtonClick(user.telegram_id, cbChatId, answerText).catch((e) => {
-          cmdLogger.error({ err: e }, 'AI button continuation failed');
-        });
-      }
-    });
-  }
+  const handleTap = createAskUserTapHandler(onAiButtonClick);
+  for (const action of [AI_BUTTON_ACTION, AI_OPTION_ACTION]) dispatch.set(action, handleTap);
 }

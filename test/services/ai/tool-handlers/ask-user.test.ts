@@ -3,7 +3,7 @@
 // BUTTON_DATA_INVALID and the model never got to ask.
 
 import { describe, expect, mock, test } from 'bun:test';
-import { MAX_ASK_USER_OPTIONS } from '../../../../src/services/ai/ask-user-buttons.ts';
+import { MAX_ASK_USER_OPTION_CHARS, MAX_ASK_USER_OPTIONS } from '../../../../src/services/ai/ask-user-buttons.ts';
 import { handleAskUser } from '../../../../src/services/ai/tool-handlers/meta.ts';
 import type { TelegramSender } from '../../../../src/services/ai/types.ts';
 import { cyrillicOption, fakeTelegram, TELEGRAM_CALLBACK_DATA_MAX_BYTES } from '../../../helpers/ask-user-keyboard.ts';
@@ -65,7 +65,7 @@ describe('handleAskUser delivers what Telegram can carry', () => {
 
   test('long labels that still fit the keyboard size are delivered whole', async () => {
     const { sender, sent } = fakeTelegram();
-    const options = Array.from({ length: 15 }, () => cyrillicOption(200));
+    const options = Array.from({ length: 15 }, () => cyrillicOption(MAX_ASK_USER_OPTION_CHARS));
 
     const result = await handleAskUser(askerContext({ sender }), { question: QUESTION, options });
 
@@ -86,6 +86,16 @@ describe('handleAskUser names what Telegram cannot carry', () => {
         options: Array.from({ length: MAX_ASK_USER_OPTIONS }, (_unused, index) => `Вариант ${index + 1}`),
       },
       `${MAX_ASK_USER_OPTIONS + 1} options do not fit`,
+    ],
+    [
+      'an option of 3000 characters (its acknowledgement would not fit a message)',
+      { question: QUESTION, options: ['Да', cyrillicOption(200).repeat(15)] },
+      `option 2 is 3000 characters long; a button label and its acknowledgement in the chat hold at most ${MAX_ASK_USER_OPTION_CHARS}; shorten it`,
+    ],
+    [
+      'an option one character over the limit',
+      { question: QUESTION, options: [cyrillicOption(MAX_ASK_USER_OPTION_CHARS + 1)] },
+      `option 1 is ${MAX_ASK_USER_OPTION_CHARS + 1} characters long`,
     ],
     [
       'labels that add up past the keyboard size Telegram carries',

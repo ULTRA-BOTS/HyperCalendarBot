@@ -23,6 +23,14 @@ const CALLBACK_DATA_MAX_BYTES = 64;
  */
 export const MAX_ASK_USER_OPTIONS = 100;
 
+/**
+ * Characters in one option. A button shows a few lines of label at most, so a longer option is not
+ * readable as a button anyway; and the tap is acknowledged by editing "{question}\n\n✅ {answer}"
+ * into the message, which Telegram refuses past 4096 characters. 200 leaves room for a question of
+ * about 3800 characters, and even beyond that the answer alone (the fallback edit) always fits.
+ */
+export const MAX_ASK_USER_OPTION_CHARS = 200;
+
 /** The reply_markup JSON cap recorded in docs/reference/telegram-limits.md. */
 const MAX_KEYBOARD_JSON_BYTES = 10 * 1024;
 
@@ -46,8 +54,9 @@ export type InlineKeyboardRows = ReadonlyArray<ReadonlyArray<{ text: string; cal
 
 /**
  * What Telegram genuinely cannot carry, worded for the model so it can correct the call: an empty
- * question or option (a blank label removes its row), more buttons than a keyboard holds, or labels
- * whose keyboard JSON is over the size cap. A long label is not a problem: it rides as an index.
+ * question or option (a blank label removes its row), an option too long to read as a button or to be
+ * acknowledged in the chat, more buttons than a keyboard holds, or labels whose keyboard JSON is over
+ * the size cap. A label over 64 callback_data bytes is not a problem: it rides as an index.
  */
 export function askUserInputProblem(
   question: string,
@@ -60,6 +69,10 @@ export function askUserInputProblem(
   }
   const blank = options.findIndex((option) => option.trim() === '');
   if (blank !== -1) return `option ${blank + 1} is empty; every option needs visible button text`;
+  const tooLong = options.findIndex((option) => option.length > MAX_ASK_USER_OPTION_CHARS);
+  if (tooLong !== -1) {
+    return `option ${tooLong + 1} is ${options[tooLong]?.length} characters long; a button label and its acknowledgement in the chat hold at most ${MAX_ASK_USER_OPTION_CHARS}; shorten it`;
+  }
   const keyboard = options.map((option, index) => [
     { text: option, callback_data: askUserCallbackData(index, option, restrictedToUserId) },
   ]);

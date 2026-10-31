@@ -7,6 +7,7 @@ import { describe, expect, mock, test } from 'bun:test';
 import { InlineKeyboardMarkup, type TelegramInlineKeyboardMarkup } from 'gramio';
 import type { CallbackHandlerOpts } from '../../../src/bot/handlers/callback/types.ts';
 import { t } from '../../../src/config/constants.ts';
+import { MAX_ASK_USER_OPTION_CHARS } from '../../../src/services/ai/ask-user-buttons.ts';
 import { cyrillicOption, fakeTelegram } from '../../helpers/ask-user-keyboard.ts';
 import { makeCallbackHandler, makeCallbackTap } from '../../helpers/callback-handler.ts';
 
@@ -21,20 +22,22 @@ type ButtonClick = NonNullable<CallbackHandlerOpts['onAiButtonClick']>;
 interface TapSetting {
   by?: number;
   group?: boolean;
+  /** Telegram's id of the tapped message; two taps of one test are different messages unless they share it. */
+  messageId?: number;
   /** The text of the tapped message as Telegram returns it; an answered question ends in "✅ answer". */
   text?: string;
   /** The inline keyboard the tapped message still carries; absent once it was answered or is too old to be readable. */
   keyboard?: TelegramInlineKeyboardMarkup;
 }
 
-function tap(data: string, { by = ASKER, group = false, text = QUESTION, keyboard }: TapSetting = {}) {
+function tap(data: string, { by = ASKER, group = false, text = QUESTION, keyboard, messageId = 1 }: TapSetting = {}) {
   const { ctx, answer, editText } = makeCallbackTap(data, { telegram_id: by, language: 'ru' });
   const chatId = group ? GROUP_CHAT : by;
   Object.assign(ctx, {
     chatId,
     from: { id: by },
     message: {
-      id: 1,
+      id: messageId,
       text,
       chat: { id: chatId, type: group ? 'supergroup' : 'private' },
       replyMarkup: keyboard && new InlineKeyboardMarkup(keyboard),
@@ -105,7 +108,7 @@ describe('an ask_user option of any length reaches the AI unchanged', () => {
 
     await handler(tap(dataOfButton(keyboard, 0), { group: true, keyboard }).ctx);
     expect(onAiButtonClick).toHaveBeenLastCalledWith(ASKER, GROUP_CHAT, 'ai_opt:1');
-    await handler(tap(dataOfButton(keyboard, 1), { group: true, keyboard }).ctx);
+    await handler(tap(dataOfButton(keyboard, 1), { group: true, keyboard, messageId: 2 }).ctx);
     expect(onAiButtonClick).toHaveBeenLastCalledWith(ASKER, GROUP_CHAT, '1001:Да');
   });
 });
@@ -181,5 +184,91 @@ describe('an index tap that cannot be read as an answer', () => {
 
     expect(answer).toHaveBeenCalledWith();
     expect(onAiButtonClick).not.toHaveBeenCalled();
+  });
+});
+
+// An acknowledgement the chat cannot take (over 4096 characters, or a failed edit) used to leave
+// the buttons live and the message without "✅": the next tap then looked unanswered and the AI got
+// a second continuation. The answer is claimed when the first tap is accepted, not when the edit lands.
+describe('an answer is recorded once even when the acknowledgement cannot be edited in', () => {
+  const MESSAGE_TOO_LONG = () => Promise.reject(new Error('Bad Request: MESSAGE_TOO_LONG'));
+  const NETWORK_DOWN = () => Promise.reject(new Error('network down'));
+  const LONG_QUESTION = 'К'.repeat(4090);
+
+  test('the longest option under a near-limit question is acknowledged without the question, and a second tap is ignored', async () => {
+    const option = cyrillicOption(MAX_ASK_USER_OPTION_CHARS);
+    const keyboard = await ask([option, 'Нет'], false);
+    const { onAiButtonClick, handler } = setup();
+    const first = tap(dataOfButton(keyboard, 0), { text: LONG_QUESTION, keyboard });
+    first.editText.mockImplementationOnce(MESSAGE_TOO_LONG);
+
+    await handler(first.ctx);
+
+    expect(first.editText).toHaveBeenLastCalledWith(`✅ ${option}`);
+    expect(onAiButtonClick).toHaveBeenCalledTimes(1);
+
+    // Telegram now shows the answer alone, which ends in "✅ answer".
+    await handler(tap(dataOfButton(keyboard, 0), { text: `✅ ${option}` }).ctx);
+    expect(onAiButtonClick).toHaveBeenCalledTimes(1);
+  });
+
+  test.each([
+    ['both edits are refused as too long', [MESSAGE_TOO_LONG, MESSAGE_TOO_LONG]],
+    ['the edit fails for another reason', [NETWORK_DOWN]],
+  ])('%s: the message still shows the old question and keyboard, a second tap is ignored', async (_case, failures) => {
+    const keyboard = await ask([cyrillicOption(60), 'Нет'], false);
+    const { onAiButtonClick, handler } = setup();
+    const first = tap(dataOfButton(keyboard, 0), { text: LONG_QUESTION, keyboard });
+    for (const failure of failures) first.editText.mockImplementationOnce(failure);
+
+    await handler(first.ctx);
+    // The client still shows the unanswered message and its buttons.
+    const second = tap(dataOfButton(keyboard, 1), { text: LONG_QUESTION, keyboard });
+    await handler(second.ctx);
+
+    expect(onAiButtonClick).toHaveBeenCalledTimes(1);
+    expect(onAiButtonClick).toHaveBeenCalledWith(ASKER, ASKER, cyrillicOption(60));
+    expect(second.editText).not.toHaveBeenCalled();
+    expect(second.answer).toHaveBeenCalledWith();
+  });
+
+  test('two taps in flight at once reach the AI once', async () => {
+    const keyboard = await ask([cyrillicOption(60), 'Нет'], false);
+    const { onAiButtonClick, handler } = setup();
+    const first = tap(dataOfButton(keyboard, 0), { keyboard });
+    const second = tap(dataOfButton(keyboard, 1), { keyboard });
+
+    await Promise.all([handler(first.ctx), handler(second.ctx)]);
+
+    expect(onAiButtonClick).toHaveBeenCalledTimes(1);
+  });
+
+  test('an answer too long for any message is acknowledged in a shortened form that still reads as answered', async () => {
+    const label = 'Я'.repeat(5000);
+    const keyboard: TelegramInlineKeyboardMarkup = { inline_keyboard: [[{ text: label, callback_data: 'ai_opt:0' }]] };
+    const { onAiButtonClick, handler } = setup();
+    const { ctx, editText } = tap('ai_opt:0', { keyboard });
+
+    await handler(ctx);
+
+    expect(onAiButtonClick).toHaveBeenCalledWith(ASKER, ASKER, label);
+    const acknowledgement = String(editText.mock.calls.at(-1)?.[0]);
+    expect(acknowledgement.length).toBeLessThanOrEqual(4096);
+    expect(acknowledgement).toBe(`${QUESTION}\n\n✅ ${'Я'.repeat(4000)}…`);
+  });
+
+  test('an answer with line breaks is acknowledged on one line so the answered check recognises it', async () => {
+    const label = 'Создать\nу меня\r\nи пригласить';
+    const keyboard: TelegramInlineKeyboardMarkup = { inline_keyboard: [[{ text: label, callback_data: 'ai_opt:0' }]] };
+    const { onAiButtonClick, handler } = setup();
+    const first = tap('ai_opt:0', { keyboard });
+
+    await handler(first.ctx);
+
+    const [acknowledged] = first.editText.mock.calls.at(-1) as [string];
+    expect(acknowledged).toBe(`${QUESTION}\n\n✅ Создать у меня и пригласить`);
+    await handler(tap('ai_opt:0', { text: acknowledged }).ctx);
+    expect(onAiButtonClick).toHaveBeenCalledTimes(1);
+    expect(onAiButtonClick).toHaveBeenCalledWith(ASKER, ASKER, label);
   });
 });
