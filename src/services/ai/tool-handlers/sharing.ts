@@ -14,6 +14,11 @@ import {
   hintWithConnectSuggestion,
 } from './sharing-invitation-delivery.ts';
 import {
+  denyInvitationOfForeignEvent,
+  eventNotInOwnerCalendar,
+  getEventForOrganizer,
+} from './sharing-organizer-event.ts';
+import {
   type ResolvedRecipient,
   rejectUnresolvedRecipient,
   type UnresolvedRecipient,
@@ -178,21 +183,15 @@ const ORGANIZER_NEEDS_NO_INVITATION: ToolResult = {
   error: 'The calendar owner is the organizer of this event and needs no invitation.',
 };
 
-/** Who sends for whom and which event, or the reason the send is refused before any recipient lookup. */
-function prepareSend(
+/**
+ * Who sends for whom and which event, read now. Run before the recipient lookup (to refuse early) and
+ * again after it: the lookup awaits the network, and the delegation may be revoked or the event changed
+ * or deleted meanwhile.
+ */
+function sendScope(
   ctx: AgentContext,
   input: SendInvitationInput,
 ): { organizerId: number; actingForOwner: boolean; event: CalendarEvent } | { denied: ToolResult } {
-  if (input.invitee_id === undefined && !input.invitee_username) {
-    return {
-      denied: {
-        success: false,
-        mutationState: 'not_applied',
-        error: t(ctx.user.language).aiTools.meta.recipientMissing,
-      },
-    };
-  }
-
   const access = checkSecretaryAccess(
     ctx.user.telegram_id,
     input.owner_id,
@@ -203,40 +202,42 @@ function prepareSend(
   const organizerId = access.effectiveUserId;
   const actingForOwner = organizerId !== ctx.user.telegram_id;
 
-  const event = ctx.eventService.getEvent(input.event_id, organizerId);
+  const event = getEventForOrganizer(ctx, input.event_id, organizerId);
   if (!event) return { denied: eventNotFoundForInvitation(ctx, input.event_id) };
   if (actingForOwner && input.invitee_id === organizerId) return { denied: ORGANIZER_NEEDS_NO_INVITATION };
   return { organizerId, actingForOwner, event };
 }
 
-/**
- * Invitations on a secretary-managed event belong to the event owner, not to the secretary who typed
- * the request: `inviter_id` is the owner. Every consumer of an invitation (the card, RSVP notices
- * to the organizer, the roster, reschedule and cancel) reads the event as
- * `findById(event_id, invitation.inviter_id)`, so the secretary's id there would find no event.
- */
-export async function handleSendInvitation(ctx: AgentContext, input: SendInvitationInput): Promise<ToolResult> {
-  if (!ctx.sharing?.invitationService) {
-    return { success: false, mutationState: 'not_applied', error: 'Invitations are not configured.' };
+/** The refusal before any recipient lookup: no recipient named, or no event this caller may invite into. */
+function prepareSend(
+  ctx: AgentContext,
+  input: SendInvitationInput,
+): { actingForOwner: boolean } | { denied: ToolResult } {
+  if (input.invitee_id === undefined && !input.invitee_username) {
+    return {
+      denied: {
+        success: false,
+        mutationState: 'not_applied',
+        error: t(ctx.user.language).aiTools.meta.recipientMissing,
+      },
+    };
   }
+  const scope = sendScope(ctx, input);
+  return 'denied' in scope ? scope : { actingForOwner: scope.actingForOwner };
+}
 
-  const prepared = prepareSend(ctx, input);
-  if ('denied' in prepared) return prepared.denied;
-  const { organizerId, actingForOwner, event } = prepared;
-
-  const resolved = await resolveSendRecipient(ctx, input, actingForOwner);
-  if ('denied' in resolved) return resolved.denied;
-  const { recipient } = resolved;
-  if (actingForOwner && recipient.id === organizerId) return ORGANIZER_NEEDS_NO_INVITATION;
+/** Creates the invitation for the already verified recipient, delivers it and words the outcome. */
+async function createAndDeliverInvitation(
+  ctx: AgentContext,
+  invitationService: SharingCapability['invitationService'],
+  sharing: SharingCapability,
+  input: SendInvitationInput,
+  recipient: ResolvedRecipient,
+  scope: { organizerId: number; actingForOwner: boolean; event: CalendarEvent },
+): Promise<ToolResult> {
+  const { organizerId, actingForOwner, event } = scope;
   const isGroupTarget = recipient.isGroup;
-
-  const result = ctx.sharing.invitationService.sendInvitation(
-    input.event_id,
-    organizerId,
-    recipient.id,
-    recipient.username,
-  );
-
+  const result = invitationService.sendInvitation(input.event_id, organizerId, recipient.id, recipient.username);
   if (!result.success) {
     return { success: false, mutationState: 'not_applied', error: result.error };
   }
@@ -245,7 +246,7 @@ export async function handleSendInvitation(ctx: AgentContext, input: SendInvitat
   addInviteeToContacts(ctx, invitation.id, recipient);
 
   const delivery: InvitationDeliveryResult = ctx.sender
-    ? await deliverInvitationFromContext(ctx, ctx.sharing, ctx.sender, {
+    ? await deliverInvitationFromContext(ctx, sharing, ctx.sender, {
         invitationId: invitation.id,
         eventId: input.event_id,
         inviteeId: recipient.id,
@@ -280,6 +281,32 @@ export async function handleSendInvitation(ctx: AgentContext, input: SendInvitat
   };
 }
 
+/**
+ * Invitations on a secretary-managed event belong to the event owner, not to the secretary who typed
+ * the request: `inviter_id` is the owner. Every consumer of an invitation (the card, RSVP notices
+ * to the organizer, the roster, reschedule and cancel) reads the event as
+ * `findById(event_id, invitation.inviter_id)`, so the secretary's id there would find no event.
+ */
+export async function handleSendInvitation(ctx: AgentContext, input: SendInvitationInput): Promise<ToolResult> {
+  if (!ctx.sharing?.invitationService) {
+    return { success: false, mutationState: 'not_applied', error: 'Invitations are not configured.' };
+  }
+
+  const prepared = prepareSend(ctx, input);
+  if ('denied' in prepared) return prepared.denied;
+
+  const resolved = await resolveSendRecipient(ctx, input, prepared.actingForOwner);
+  if ('denied' in resolved) return resolved.denied;
+  const { recipient } = resolved;
+
+  // The lookup awaited the network: decide on the delegation and the event as they are now, so a revoked
+  // secretary creates nothing and the card shows the current event.
+  const scope = sendScope(ctx, input);
+  if ('denied' in scope) return scope.denied;
+  if (scope.actingForOwner && recipient.id === scope.organizerId) return ORGANIZER_NEEDS_NO_INVITATION;
+  return createAndDeliverInvitation(ctx, ctx.sharing.invitationService, ctx.sharing, input, recipient, scope);
+}
+
 export function handleCancelInvitation(
   ctx: AgentContext,
   input: { invitation_id: number; owner_id?: number },
@@ -294,6 +321,12 @@ export function handleCancelInvitation(
     'write',
   );
   if (!access.ok) return { success: false, error: access.error };
+  // A delegated cancel reaches only invitations to events the owner organises personally (not group events).
+  const foreign =
+    access.effectiveUserId === ctx.user.telegram_id
+      ? null
+      : denyInvitationOfForeignEvent(ctx, ctx.sharing.invitationRepo, input.invitation_id, access.effectiveUserId);
+  if (foreign) return foreign;
   const result = ctx.sharing.invitationService.cancelInvitation(input.invitation_id, access.effectiveUserId);
   if (!result.success) {
     return { success: false, error: result.error };
@@ -317,6 +350,30 @@ function findResendableInvitation(
     return { denied: { success: false, error: `Cannot resend — status is "${invitation.status}".` } };
   }
   return { invitation };
+}
+
+/**
+ * Write access and the invitation's event as they are after the awaited recipient lookup. A secretary
+ * revoked meanwhile delivers nothing, and a calendar the owner does not personally organise is refused
+ * (the caller's own resend keeps going without an event: the card then carries no event details).
+ */
+function currentResendScope(
+  ctx: AgentContext,
+  input: { owner_id?: number },
+  eventId: number,
+): { event: CalendarEvent | null } | { denied: ToolResult } {
+  const access = checkSecretaryAccess(
+    ctx.user.telegram_id,
+    input.owner_id,
+    ctx.secretary?.secretaryRepo ?? null,
+    'write',
+  );
+  if (!access.ok) return { denied: { success: false, error: access.error } };
+  const event = getEventForOrganizer(ctx, eventId, access.effectiveUserId);
+  if (!event && access.effectiveUserId !== ctx.user.telegram_id) {
+    return { denied: eventNotInOwnerCalendar(eventId, access.effectiveUserId) };
+  }
+  return { event };
 }
 
 const RESEND_DELIVERY_HINTS: Record<DeliveryState, string> = {
@@ -365,7 +422,10 @@ export async function handleResendInvitation(
   // reports non-delivery when the sender lacks the sendInvitation capability.
   if (!ctx.sender) return { success: false, error: 'Message delivery not available.' };
 
-  const event = ctx.eventService.getEvent(invitation.event_id, organizerId);
+  // The recipient lookup awaited the network: access and the event are decided as they are now.
+  const current = currentResendScope(ctx, input, invitation.event_id);
+  if ('denied' in current) return current.denied;
+  const { event } = current;
   // A group invitation stores the (negative) group chat id as invitee_id. Resending it must use
   // the group delivery mode (per-member RSVP keyboard, no user-session send, no deep-link forward) — exactly
   // what the chat_shared picker does. Without this it would deliver the personal inv: keyboard
@@ -403,10 +463,8 @@ type OwnersEventLookup = { event: CalendarEvent; organizerId: null } | { denied:
 
 /** The roster event of a calendar a secretary manages: read as its organizer, never as an invitee. */
 function ownersOwnEvent(ctx: AgentContext, eventId: number, ownerId: number): OwnersEventLookup {
-  const event = ctx.eventService.getEvent(eventId, ownerId);
-  return event
-    ? { event, organizerId: null }
-    : { denied: { success: false, error: `Event ${eventId} not found in the calendar of user ${ownerId}.` } };
+  const event = getEventForOrganizer(ctx, eventId, ownerId);
+  return event ? { event, organizerId: null } : { denied: eventNotInOwnerCalendar(eventId, ownerId) };
 }
 
 /**
