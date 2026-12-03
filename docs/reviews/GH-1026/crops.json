@@ -1,0 +1,62 @@
+{
+  "scope": "faithful supplementary crops of actual production-renderer output; full images retained",
+  "crops": [
+    {
+      "source": "dense-week.png",
+      "source_sha256": "8c17ec611856a173d8dab4b5468a4d4b5441df4edbf4dc479b3bb1c360cf4fbc",
+      "source_dimensions": [
+        2160,
+        2186
+      ],
+      "crop": "dense-week-detail.png",
+      "crop_sha256": "d33481ebb28c9909f6cd2e0c9fac53ccbb6b51da521e31d86cb7a439fcecd5b3",
+      "box_xyxy": [
+        96,
+        348,
+        922,
+        1048
+      ],
+      "pixel_content_unchanged": true,
+      "rescaled": false,
+      "rgba_sha256": "8f3f0d61b5c8256644ba2649c416341eb7edfca133802c5f1a12fdc604f6f095"
+    },
+    {
+      "source": "day.png",
+      "source_sha256": "73392083ae8008521a18ec88cd253ebb1de590e6f37a478d371cf526828ddf09",
+      "source_dimensions": [
+        2160,
+        3204
+      ],
+      "crop": "day-detail.png",
+      "crop_sha256": "d05a7d73e0871fd1c2a1fbf0740cee0514be3103c871bb9909696a0b01fcf5a8",
+      "box_xyxy": [
+        240,
+        1780,
+        2072,
+        2780
+      ],
+      "pixel_content_unchanged": true,
+      "rescaled": false,
+      "rgba_sha256": "3f761c710e2defeb736833d7a2779b9776a57c02e015b32bdee91b6488cb936a"
+    },
+    {
+      "source": "month.png",
+      "source_sha256": "e71156f32f22675efdaca0aa79e558a189950ac1572cf1819559aaab8c5d03cb",
+      "source_dimensions": [
+        2160,
+        1698
+      ],
+      "crop": "month-detail.png",
+      "crop_sha256": "d8f3a156000779de91fb29c23f83a09bc5413cd0ecdb87cdc8ccc039ee1919d0",
+      "box_xyxy": [
+        96,
+        758,
+        2068,
+        1210
+      ],
+      "pixel_content_unchanged": true,
+      "rescaled": false,
+      "rgba_sha256": "24c06d81c9d50c2c8b6f08127309ddd676f184f6b862f45c375d8abcd0bb97bb"
+    }
+  ]
+}
