@@ -395,7 +395,7 @@ const toolDefinitions: ToolDefinition[] = [
   {
     name: 'send_invitation',
     description:
-      'Create an invitation and attempt delivery to a verified Telegram ID or explicitly supplied @username. Unknown usernames open a picker; conflicting identities require confirmation. Read the delivery result: record creation alone is not delivery.',
+      'Create an invitation and attempt delivery to a verified Telegram ID or explicitly supplied @username. Follow the returned recipient-confirmation or private connection step; conflicting identities require confirmation. Read the delivery result: record creation alone is not delivery.',
     input_schema: {
       type: 'object' as const,
       properties: {

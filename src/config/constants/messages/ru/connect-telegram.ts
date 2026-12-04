@@ -53,14 +53,29 @@ export const ruConnectTelegram = {
     floodWait: (minutes: number) => `Telegram ограничил запросы. Попробуй через ${minutes} мин.`,
     alreadyConnected: (masked: string) => `✅ Telegram-аккаунт уже подключён (${masked})\nПереподключить?`,
     btnReconnect: 'Переподключить',
+    lookupNeedsConnection:
+      'Подключи свой Telegram, чтобы найти человека по @имени. Нажми «Переподключить» или используй /connect_telegram.',
     cooldown: (seconds: number) => `Подожди ${seconds}с перед повтором.`,
     successWithPending: (masked: string, eventTitle: string, dateLine: string, inviteeList: string) =>
       `✅ Telegram-аккаунт подключён (${masked})\n\nУ тебя есть встреча «${eventTitle}» (${dateLine})\n\nЕщё не приглашены:\n${inviteeList}`,
     sendPendingBtn: (count: number) =>
       `Отправить ${count} ${ruPlural(count, 'приглашение', 'приглашения', 'приглашений')}`,
     skipPendingBtn: 'Не сейчас',
-    pendingSent: (count: number) =>
-      `✅ ${count} ${ruPlural(count, 'приглашение отправлено', 'приглашения отправлены', 'приглашений отправлено')}.`,
+    pendingForEvent: (eventId: number) => `Приглашения для события №${eventId}:`,
+    pendingCreated: (count: number) => `Создано записей приглашений: ${count}.`,
+    pendingCreationUnknown: (count: number) =>
+      `Создание приглашений не подтверждено: ${count}. Отправка не начиналась.`,
+    pendingUncreated: (count: number) =>
+      `Не создано в этом запросе: ${count}. Отправка этим получателям не запускалась.`,
+    pendingAwaiting: (count: number) => `Ожидается результат отправки от твоего аккаунта: ${count}.`,
+    pendingAccepted: (count: number) => `Telegram подтвердил приём сообщений: ${count}.`,
+    pendingReconnect: (count: number) => `Не отправлено; нужно переподключить твой Telegram: ${count}.`,
+    pendingUnavailable: (count: number) => `Не отправлено; отправка недоступна: ${count}.`,
+    pendingFailed: (count: number) => `Не отправлено; ошибка подготовки: ${count}.`,
+    pendingUnknown: (count: number) => `Результат отправки не подтверждён: ${count}.`,
+    pendingAcceptanceScope: 'Подтверждение Telegram не означает, что получатель прочитал приглашение.',
+    pendingNoReplay: 'Автоматической повторной отправки нет. Перед явным повтором проверь существующее приглашение.',
+    pendingAlreadyRunning: 'Этот запрос на приглашения уже обрабатывается.',
     tzDetected: (region: string, iana: string) => `Похоже, ты сейчас в ${region}.\nОбновить таймзону на ${iana}?`,
     tzUpdated: (iana: string) => `✅ Таймзона обновлена: ${iana}`,
     tzSkipped: 'Таймзона не изменена.',

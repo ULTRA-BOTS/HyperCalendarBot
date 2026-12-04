@@ -49,6 +49,10 @@ export interface TelegramProfile {
   id: number;
   firstName?: string;
   username?: string;
+  /** Exact handle in an observed raw ResolveUsername response; service-cache age still applies. */
+  resolvedUsername?: string;
+  /** Only aliases explicitly active in the returned raw Telegram user; never model-supplied hints. */
+  activeUsernames?: string[];
   deleted?: boolean;
 }
 
@@ -136,13 +140,20 @@ export class ServiceLookupUnavailableError extends Error {
 const positiveId = z.number().int().positive().safe();
 const ProbeOutput = jsonCodec(z.object({ ok: z.literal(true), user_id: positiveId }));
 const ResolvedUser = jsonCodec(
-  z.object({ id: positiveId, firstName: z.string().optional(), username: z.string().optional() }),
+  z.object({
+    id: positiveId,
+    firstName: z.string().optional(),
+    username: z.string().optional(),
+    resolvedUsername: z.string().regex(USERNAME).optional(),
+    activeUsernames: z.array(z.string().regex(USERNAME)).optional(),
+  }),
 );
 const LookedUpUser = jsonCodec(
   z.object({
     id: positiveId,
     firstName: z.string().optional(),
     username: z.string().optional(),
+    activeUsernames: z.array(z.string().regex(USERNAME)).optional(),
     deleted: z.boolean().optional(),
   }),
 );

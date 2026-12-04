@@ -204,12 +204,12 @@ describe('connect-telegram post-connect pending invitation', () => {
       expect(t('ru').connectTelegram.skipPendingBtn).toBe('Не сейчас');
     });
 
-    test('pendingSent returns count-aware message', () => {
+    test('post-connect messages distinguish created records from Telegram acknowledgement', () => {
       const { t } = require('../../../src/config/constants.ts');
-      expect(t('en').connectTelegram.pendingSent(1)).toContain('1 invitation');
-      expect(t('en').connectTelegram.pendingSent(3)).toContain('3 invitations');
-      expect(t('ru').connectTelegram.pendingSent(1)).toContain('1 приглашение отправлено');
-      expect(t('ru').connectTelegram.pendingSent(5)).toContain('5 приглашений отправлено');
+      expect(t('en').connectTelegram.pendingCreated(3)).toBe('Invitation records created: 3.');
+      expect(t('en').connectTelegram.pendingAccepted(1)).toBe('Telegram acknowledged accepting: 1.');
+      expect(t('ru').connectTelegram.pendingCreated(0)).toBe('Создано записей приглашений: 0.');
+      expect(t('ru').connectTelegram.pendingAccepted(1)).toBe('Telegram подтвердил приём сообщений: 1.');
     });
   });
 });

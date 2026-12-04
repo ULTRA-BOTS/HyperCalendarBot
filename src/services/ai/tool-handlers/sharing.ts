@@ -93,14 +93,22 @@ const SEND_DELIVERY_HINTS: Record<DeliveryState, string> = {
   delivered:
     "The invitation was delivered to the invitee via bot API or the inviter's own Telegram account. Tell the user it is sent.",
   manual_forward:
-    'Bot-API delivery failed. A deep-link fallback was sent to the inviter to forward manually. Tell the user to share the link.',
-  failed: 'Invitation delivery failed entirely. Tell the user there was a delivery problem.',
+    'Direct delivery is unconfirmed. A forwarding link was sent to the inviter. Tell the user to forward it only if the invitation did not arrive.',
+  failed: 'Direct invitation delivery is unconfirmed. Do not claim definite non-delivery or automatically retry.',
+  not_attempted: 'The invitation exists, but delivery never started. Do not claim it was sent or queued.',
 };
 
 const SEND_OUTCOME_KEYS = {
   delivered: 'invitationDelivered',
   manual_forward: 'invitationManual',
   failed: 'invitationFailed',
+  not_attempted: 'invitationNotAttempted',
+} as const satisfies Record<DeliveryState, string>;
+const RESEND_OUTCOME_KEYS = {
+  delivered: 'invitationDelivered',
+  manual_forward: 'invitationReminderManual',
+  failed: 'invitationReminderFailed',
+  not_attempted: 'invitationNotAttempted',
 } as const satisfies Record<DeliveryState, string>;
 
 /** Resolve and verify the recipient, or the ToolResult explaining why no invitation may be sent. */
@@ -253,25 +261,46 @@ async function createAndDeliverInvitation(
 ): Promise<ToolResult> {
   const { organizerId, actingForOwner, event } = scope;
   const isGroupTarget = recipient.isGroup;
+  if (ctx.requestSignal?.aborted) {
+    return {
+      success: false,
+      mutationState: 'not_applied',
+      error: 'Request ended before invitation creation. No invitation was created.',
+    };
+  }
   const result = invitationService.sendInvitation(input.event_id, organizerId, recipient.id, recipient.username);
   if (!result.success) {
     return { success: false, mutationState: 'not_applied', error: result.error };
   }
 
   const invitation = result.invitation!;
-  addInviteeToContacts(ctx, invitation.id, recipient);
+  if (!ctx.requestSignal?.aborted) addInviteeToContacts(ctx, invitation.id, recipient);
 
-  const delivery: InvitationDeliveryResult = ctx.sender
-    ? await deliverInvitationFromContext(ctx, sharing, ctx.sender, {
+  let delivery: InvitationDeliveryResult = {
+    delivered: false,
+    viaDeepLink: false,
+    viaBotApi: false,
+    dispatch: 'not_started',
+  };
+  try {
+    if (ctx.sender && !ctx.requestSignal?.aborted) {
+      // A thrown adapter result after this boundary is unknown unless it returns an explicit receipt.
+      delivery = { ...delivery, dispatch: 'started' };
+      delivery = await deliverInvitationFromContext(ctx, sharing, ctx.sender, {
         invitationId: invitation.id,
         eventId: input.event_id,
         inviteeId: recipient.id,
-        inviteeUsername: recipient.username,
+        inviteeUsername: recipient.transportUsername ?? recipient.username,
         event,
         isGroupTarget,
         organizerId,
-      })
-    : { delivered: false, viaDeepLink: false, viaBotApi: false };
+      });
+    }
+  } catch (error) {
+    if (!ctx.requestSignal?.aborted) throw error;
+    // The row already exists. Keep that confirmed creation (and its ID) even when
+    // cancellation stops delivery; the tool round records it before ending the request.
+  }
 
   // /connect_telegram would not help here: a secretary's connected account never sends for the owner.
   const connectSuggestion = actingForOwner
@@ -410,9 +439,63 @@ function currentResendScope(
 
 const RESEND_DELIVERY_HINTS: Record<DeliveryState, string> = {
   delivered: 'The invitation reminder was delivered to the invitee. Tell the user it is sent.',
-  manual_forward: 'Bot-API reminder failed. Deep-link fallback sent to the inviter.',
-  failed: 'Reminder delivery failed entirely. Tell the user there was a delivery problem.',
+  manual_forward:
+    'Direct reminder delivery is unconfirmed. A forwarding link was sent to the inviter; forward it only if the reminder did not arrive.',
+  failed: 'Direct reminder delivery is unconfirmed. Do not claim definite non-delivery or automatically retry.',
+  not_attempted: 'Reminder delivery never started. Do not claim it was sent or queued.',
 };
+
+/** The owned invitation establishes intent; its historical username is only metadata. */
+async function resolveResendRecipient(
+  ctx: AgentContext,
+  invitation: Invitation,
+  username: string | undefined,
+): Promise<{ recipient: ResolvedRecipient } | { denied: ToolResult }> {
+  let recipient: Awaited<ReturnType<typeof resolveInvitationRecipient>>;
+  try {
+    recipient = await resolveInvitationRecipient(
+      ctx,
+      {
+        invitee_id: invitation.invitee_id,
+        invitee_username: invitation.invitee_id < 0 ? undefined : username,
+      },
+      invitation.invitee_id,
+    );
+  } catch (err) {
+    deliveryLogger.warn(
+      { errorName: err instanceof Error ? err.name : 'UnknownError' },
+      'Recipient verification stopped before invitation reminder delivery',
+    );
+    return {
+      denied: {
+        success: false,
+        mutationState: 'not_applied',
+        error: 'Recipient verification did not finish. Reminder delivery did not start.',
+      },
+    };
+  }
+  if (ctx.requestSignal?.aborted) {
+    return {
+      denied: {
+        success: false,
+        mutationState: 'not_applied',
+        error: 'Request ended before reminder delivery. No reminder was sent.',
+      },
+    };
+  }
+  if (!recipient.ok) {
+    const tr = t(ctx.user.language).aiTools.meta;
+    return {
+      denied: {
+        success: false,
+        mutationState: 'not_applied',
+        error: recipient.reason === 'conflict' ? tr.recipientIdentityConflict : tr.recipientUnverified,
+      },
+    };
+  }
+
+  return { recipient };
+}
 
 export async function handleResendInvitation(
   ctx: AgentContext,
@@ -433,23 +516,9 @@ export async function handleResendInvitation(
   if ('denied' in found) return found.denied;
   const { invitation } = found;
 
-  // The owned pending invitation establishes intent; its historical username is only metadata.
-  const recipient = await resolveInvitationRecipient(
-    ctx,
-    {
-      invitee_id: invitation.invitee_id,
-      invitee_username: invitation.invitee_id < 0 ? undefined : input.invitee_username,
-    },
-    invitation.invitee_id,
-  );
-  if (!recipient.ok) {
-    const tr = t(ctx.user.language).aiTools.meta;
-    return {
-      success: false,
-      mutationState: 'not_applied',
-      error: recipient.reason === 'conflict' ? tr.recipientIdentityConflict : tr.recipientUnverified,
-    };
-  }
+  const resolved = await resolveResendRecipient(ctx, invitation, input.invitee_username);
+  if ('denied' in resolved) return resolved.denied;
+  const { recipient } = resolved;
 
   // Guard on the sender object (mirrors handleSendInvitation); deliverInvitation itself
   // reports non-delivery when the sender lacks the sendInvitation capability.
@@ -470,22 +539,34 @@ export async function handleResendInvitation(
     inviteeId: invitation.invitee_id,
     // This is only a peer-cache hint. Python transport rechecks the resolved
     // peer against inviteeId and always sends to that numeric ID.
-    inviteeUsername: isGroupTarget ? undefined : (recipient.username ?? invitation.invitee_username ?? undefined),
+    inviteeUsername: isGroupTarget
+      ? undefined
+      : (recipient.transportUsername ?? recipient.username ?? invitation.invitee_username ?? undefined),
     event,
     isGroupTarget,
     organizerId,
   });
+  const state = deliveryState(delivery);
+  if (state === 'not_attempted') {
+    return {
+      success: false,
+      mutationState: 'not_applied',
+      error: t(ctx.user.language).writeOutcomes.invitationNotAttempted,
+    };
+  }
   // A secretary's connected account never sends for the owner, so /connect_telegram would not help.
   const connectSuggestion =
     organizerId === ctx.user.telegram_id
       ? connectSuggestionAfterDelivery(ctx, delivery, isGroupTarget, invitation.id)
       : null;
-  const state = deliveryState(delivery);
   return {
     success: true,
     effect: { kind: 'invitation', delivery: state },
     output: [
-      t(ctx.user.language).aiTools.sharing.invitationReminderQueued(invitation.invitee_id),
+      t(ctx.user.language).aiTools.sharing.invitationReminderResult(
+        invitation.invitee_id,
+        t(toLang(ctx.user.language)).writeOutcomes[RESEND_OUTCOME_KEYS[state]],
+      ),
       ...(connectSuggestion ? [connectSuggestion] : []),
     ].join('\n'),
     agentHint: hintWithConnectSuggestion(RESEND_DELIVERY_HINTS[state], connectSuggestion),
@@ -648,7 +729,7 @@ export function handleShareAgenda(ctx: AgentContext, input: ShareAgendaInput): T
     return { success: false, error: 'Sharing is not configured.' };
   }
 
-  const now = new Date();
+  const now = new Date(ctx.turnStartedAt ?? Date.now());
   const dates: Date[] = [];
 
   if (input.period === 'today') {

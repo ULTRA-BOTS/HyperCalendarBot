@@ -2,6 +2,7 @@ import { Database } from 'bun:sqlite';
 import { beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import {
   buildChatSharedResultText,
+  buildPickerResultMessage,
   createPickerAckIo,
   deliverPickerInvitation,
   deliverPickerInvitations,
@@ -26,6 +27,7 @@ import { runMigrations } from '../../../src/database/schema.ts';
 import type { User } from '../../../src/database/types.ts';
 import type { TelegramSender } from '../../../src/services/ai/types.ts';
 import { EventService } from '../../../src/services/event/event-service.ts';
+import { DomainEventBus } from '../../../src/services/scheduled/domain-event-bus.ts';
 import { DeepLinkService } from '../../../src/services/sharing/deep-link-service.ts';
 import { InvitationService } from '../../../src/services/sharing/invitation-service.ts';
 
@@ -39,7 +41,10 @@ const ALL_KINDS: PickerDeliveryOutcome[] = [
   { kind: 'delivered' },
   { kind: 'deeplink' },
   { kind: 'failed' },
-  { kind: 'error', error: 'Cannot invite yourself' },
+  { kind: 'error', error: 'uncertain outcome' },
+  { kind: 'notCreated', error: 'Cannot invite yourself' },
+  { kind: 'creationUnknown', error: 'creation unknown; delivery did not start' },
+  { kind: 'notAttempted' },
   { kind: 'notConfigured' },
 ];
 
@@ -98,13 +103,13 @@ describe('pickerStatusLine', () => {
     const outcome = ALL_KINDS.find((o) => o.kind === kind)!;
     const line = pickerStatusLine('en', 'Bob', outcome);
     expect(line).toContain('Bob');
-    expect(line).toMatch(/[✅🔗❌]/u);
+    expect(line).toMatch(/✅|🔗|❌|⚠️|⏸/u);
   });
 
   test('EN routes each kind to its distinct localized string', () => {
     expect(pickerStatusLine('en', 'Bob', { kind: 'delivered' })).toBe('✅ Bob');
     expect(pickerStatusLine('en', 'Bob', { kind: 'deeplink' })).toContain('link sent to you to forward');
-    expect(pickerStatusLine('en', 'Bob', { kind: 'failed' })).toContain('not delivered');
+    expect(pickerStatusLine('en', 'Bob', { kind: 'failed' })).toContain('direct delivery unconfirmed');
     expect(pickerStatusLine('en', 'Bob', { kind: 'notConfigured' })).toContain('invitations not configured');
     expect(pickerStatusLine('en', 'Bob', { kind: 'error', error: 'boom' })).toBe('❌ Bob: boom');
   });
@@ -112,14 +117,37 @@ describe('pickerStatusLine', () => {
   test('RU routes each kind to its distinct localized string', () => {
     expect(pickerStatusLine('ru', 'Боб', { kind: 'delivered' })).toBe('✅ Боб');
     expect(pickerStatusLine('ru', 'Боб', { kind: 'deeplink' })).toContain('ссылку отправил тебе');
-    expect(pickerStatusLine('ru', 'Боб', { kind: 'failed' })).toContain('не доставлено');
+    expect(pickerStatusLine('ru', 'Боб', { kind: 'failed' })).toContain('прямая доставка не подтверждена');
     expect(pickerStatusLine('ru', 'Боб', { kind: 'notConfigured' })).toContain('приглашения не настроены');
     expect(pickerStatusLine('ru', 'Боб', { kind: 'error', error: 'boom' })).toBe('❌ Боб: boom');
+  });
+
+  test('unconfirmed creation is localized separately from unstarted delivery', () => {
+    const outcome: PickerDeliveryOutcome = { kind: 'creationUnknown', error: 'internal English explanation' };
+    expect(pickerStatusLine('en', 'Bob', outcome)).toBe(
+      '⚠️ Bob: invitation creation unconfirmed; delivery did not start',
+    );
+    expect(pickerStatusLine('ru', 'Боб', outcome)).toBe(
+      '⚠️ Боб: создание приглашения не подтверждено; отправка не начиналась',
+    );
   });
 
   test('is escaping-agnostic — the raw error is interpolated verbatim (caller escapes for HTML)', () => {
     const line = pickerStatusLine('en', 'Bob', { kind: 'error', error: '<b>oops</b>' });
     expect(line).toContain('<b>oops</b>');
+  });
+});
+
+describe('picker continuation retry guidance', () => {
+  test('an unconfirmed result does not authorize an automatic resend', () => {
+    const message = buildPickerResultMessage(
+      [{ userId: 201, firstName: 'Alice' }],
+      [pickerAiLine('Alice', 201, { kind: 'error', error: 'delivery error' })],
+    );
+    expect(message).not.toContain('MAY retry');
+    expect(message).toContain('Do not automatically resend');
+    expect(message).toContain('existing invitation status');
+    expect(message).toContain('explicit retry request');
   });
 });
 
@@ -129,15 +157,15 @@ describe('pickerAiLine', () => {
   });
   test('deeplink', () => {
     expect(pickerAiLine('Bob', 42, { kind: 'deeplink' })).toBe(
-      '"Bob" (id:42): could not reach the invitee — a forward link was sent to the inviter',
+      '"Bob" (id:42): direct delivery unconfirmed — a forward link was sent to the inviter',
     );
   });
   test('failed', () => {
-    expect(pickerAiLine('Bob', 42, { kind: 'failed' })).toBe('"Bob" (id:42): delivery failed');
+    expect(pickerAiLine('Bob', 42, { kind: 'failed' })).toBe('"Bob" (id:42): direct delivery unconfirmed');
   });
   test('error includes the reason', () => {
     expect(pickerAiLine('Bob', 42, { kind: 'error', error: 'Cannot invite yourself' })).toBe(
-      '"Bob" (id:42): invitation not created (Cannot invite yourself)',
+      '"Bob" (id:42): invitation outcome unconfirmed (Cannot invite yourself)',
     );
   });
   test('notConfigured', () => {
@@ -217,13 +245,13 @@ describe('deliverPickerInvitation', () => {
     expect(sent).toBe(false);
   });
 
-  test('invitationService rejects → error outcome with the reason (no invitation row)', async () => {
+  test('invitationService rejects → known not-created outcome with the reason', async () => {
     // Inviting yourself is rejected by InvitationService.
     const outcome = await deliverPickerInvitation(
       { eventId, inviter, inviteeId: INVITER_ID, fallbackChatId: INVITER_ID },
       makeDeps(SENDER_BASE),
     );
-    expect(outcome).toEqual({ kind: 'error', error: 'Cannot invite yourself' });
+    expect(outcome).toEqual({ kind: 'notCreated', error: 'Cannot invite yourself' });
   });
 
   test('bot API success → delivered', async () => {
@@ -336,7 +364,7 @@ describe('deliverPickerInvitation', () => {
       { eventId, inviter, inviteeId: INVITEE_ID, fallbackChatId: INVITER_ID },
       makeDeps(sender, { invitationService: svc }),
     );
-    expect(outcome.kind).toBe('error');
+    expect(outcome.kind).toBe('creationUnknown');
   });
 });
 
@@ -395,6 +423,54 @@ describe('deliverPickerInvitations (batch)', () => {
     eventId = event.id;
   });
 
+  test('known creation rejection is not unknown transport evidence', async () => {
+    const original = invitationService.sendInvitation(eventId, INVITER_ID, 201);
+    expect(original.success).toBe(true);
+    let sends = 0;
+    const batch = await deliverPickerInvitations(
+      { eventId, inviter, invitees: [{ userId: 201, firstName: 'Alice' }], lang: 'en', fallbackChatId: INVITER_ID },
+      makeDeps({
+        ...SENDER_BASE,
+        sendInvitation: async () => {
+          sends++;
+          return { message_id: 5 };
+        },
+      }),
+    );
+    expect(batch.receipts).toEqual([{ eventId, recipientId: 201, outcome: 'failed' }]);
+    expect(batch.aiResultLines[0]).toContain('invitation not created (Invitation already sent)');
+    expect(batch.aiResultLines[0]).not.toContain('unconfirmed');
+    expect(invitationRepo.getByEvent(eventId)).toHaveLength(1);
+    expect(sends).toBe(0);
+  });
+
+  test('a synchronous listener failure after INSERT is unknown creation with delivery not started', async () => {
+    const bus = new DomainEventBus();
+    bus.on('invitationRoster.changed', () => {
+      throw new Error('synthetic listener after INSERT');
+    });
+    const service = new InvitationService(invitationRepo, eventRepo, new SharingSettingsRepository(db), undefined, bus);
+    let sends = 0;
+    const batch = await deliverPickerInvitations(
+      { eventId, inviter, invitees: [{ userId: 201, firstName: 'Alice' }], lang: 'en', fallbackChatId: INVITER_ID },
+      makeDeps(
+        {
+          ...SENDER_BASE,
+          sendInvitation: async () => {
+            sends++;
+            return { message_id: 5 };
+          },
+        },
+        { invitationService: service },
+      ),
+    );
+    expect(invitationRepo.getByEvent(eventId)).toHaveLength(1);
+    expect(sends).toBe(0);
+    expect(batch.receipts).toEqual([{ eventId, recipientId: 201, outcome: 'creation_unconfirmed' }]);
+    expect(batch.aiResultLines[0]).toContain('invitation creation unconfirmed; delivery did not start');
+    expect(batch.aiResultLines[0]).not.toContain('direct delivery unconfirmed');
+  });
+
   test('delivers serially (never overlapping) and preserves input order of result lines', async () => {
     let inFlight = 0;
     let maxInFlight = 0;
@@ -434,6 +510,60 @@ describe('deliverPickerInvitations (batch)', () => {
     expect(result.aiResultLines[0]).toContain('Alice');
     expect(result.aiResultLines[1]).toContain('Bob');
     expect(result.aiResultLines[2]).toContain('Carol');
+    expect(result.receipts).toEqual(
+      [201, 202, 203].map((recipientId) => ({ eventId, recipientId, outcome: 'delivered' })),
+    );
+  });
+
+  test.each([
+    { lang: 'en' as const, withLink: false },
+    { lang: 'ru' as const, withLink: false },
+    { lang: 'en' as const, withLink: true },
+    { lang: 'ru' as const, withLink: true },
+  ])('lost acknowledgement stays uncertain ($lang, link: $withLink)', async ({ lang, withLink }) => {
+    const acceptedByRemote: number[] = [];
+    const sentToInviter: string[] = [];
+    const sender: TelegramSender = {
+      ...SENDER_BASE,
+      sendInvitation: async (recipientId) => {
+        // Telegram accepted the invitation, but the client never received its acknowledgement.
+        acceptedByRemote.push(recipientId);
+        throw new Error('Connection reset before acknowledgement');
+      },
+      sendMessage: async (chatId, text) => {
+        expect(chatId).toBe(INVITER_ID);
+        sentToInviter.push(text);
+        return { message_id: 1 };
+      },
+    };
+    const result = await deliverPickerInvitations(
+      {
+        eventId,
+        inviter: { ...inviter, language: lang },
+        lang,
+        fallbackChatId: INVITER_ID,
+        invitees: [{ userId: 201, firstName: 'Alice' }],
+      },
+      makeDeps(sender, withLink ? {} : { deepLinkService: undefined, botUsername: undefined }),
+    );
+    expect(acceptedByRemote).toEqual([201]);
+    expect(invitationRepo.getByEvent(eventId)).toHaveLength(1);
+    expect(result.receipts).toEqual([
+      { eventId, recipientId: 201, outcome: withLink ? 'manual_forward' : 'unconfirmed' },
+    ]);
+    expect(result.aiResultLines[0]).toContain('direct delivery unconfirmed');
+    expect(result.statusLines[0]).toContain(
+      lang === 'en' ? 'direct delivery unconfirmed' : 'прямая доставка не подтверждена',
+    );
+    expect(sentToInviter).toHaveLength(1);
+    expect(sentToInviter[0]).toContain(
+      lang === 'en' ? 'Could not confirm direct delivery' : 'Не удалось подтвердить прямую доставку',
+    );
+    if (withLink) {
+      expect(sentToInviter[0]).toContain(
+        lang === 'en' ? 'If the invitation did not arrive' : 'Если приглашение не пришло',
+      );
+    }
   });
 
   test('one invitee throwing in the invitation pipeline does not abort the batch (#96)', async () => {
@@ -462,7 +592,8 @@ describe('deliverPickerInvitations (batch)', () => {
     expect(result.statusLines[2]).toBe('✅ Carol');
     // The failing invitee still produces a (failure) line — its error did not abort the batch.
     expect(result.statusLines[1]).toContain('Bob');
-    expect(result.aiResultLines[1]).toContain('invitation not created');
+    expect(result.aiResultLines[1]).toContain('invitation outcome unconfirmed');
+    expect(result.receipts[1]).toEqual({ eventId, recipientId: 202, outcome: 'unconfirmed' });
   });
 
   test('a throwing contact upsert does NOT cancel that invitee delivery (side effect is isolated)', async () => {

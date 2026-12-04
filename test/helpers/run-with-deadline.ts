@@ -1,5 +1,6 @@
 export interface DeadlineRun {
   output: string;
+  stdout: string;
   exitCode: number | null;
   signal: string | null;
   timedOut: boolean;
@@ -21,8 +22,10 @@ export function runWithDeadline(cmd: string[], cwd: string, deadlineMs: number):
     killSignal: 'SIGKILL',
   });
   const decoder = new TextDecoder();
+  const stdout = decoder.decode(result.stdout);
   return {
-    output: decoder.decode(result.stdout) + decoder.decode(result.stderr),
+    output: stdout + decoder.decode(result.stderr),
+    stdout,
     exitCode: result.exitCode,
     signal: result.signalCode ?? null,
     timedOut: result.exitedDueToTimeout ?? false,

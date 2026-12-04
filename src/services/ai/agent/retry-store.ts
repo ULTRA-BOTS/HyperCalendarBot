@@ -51,6 +51,8 @@ export interface RetryEligibility {
   responseUnverified: boolean;
   /** A write may already have landed, or its outcome is unknown: it must never be replayed. */
   mayHaveMutated: boolean;
+  /** A question or picker was acknowledged in chat; replay would duplicate its live handoff. */
+  chatInteractionAcknowledged: boolean;
 }
 
 /**
@@ -63,6 +65,7 @@ export function mayStoreRetry(ctx: AgentContext, error: unknown, state: RetryEli
     !state.responseUnverified &&
     !(error instanceof ProviderSafetyStopError) &&
     !state.mayHaveMutated &&
+    !state.chatInteractionAcknowledged &&
     ctx.retryEnqueue !== undefined &&
     !ctx.supplementMode &&
     ctx.wasExplicitInvocation !== false

@@ -70,6 +70,8 @@ for (const suite of suites) {
       expect(run.output).toMatch(/Ran [1-9]\d* tests?\b/);
       expect(run.output).toMatch(/^OK(?: \(.*\))?$/m);
       expect(run.exitCode).toBe(0);
+      // Preserve the personal-session protocol's stdout privacy assertion in this bounded runner.
+      if (suite === 'test_personal_username_resolution.py') expect(run.stdout).toBe('');
     },
     timeout,
   );

@@ -51,6 +51,8 @@ export interface DeliverInvitationParams {
    *  telegram_id, so it can never be accepted on behalf of a group — reporting "link sent" would
    *  be a lie. On Bot-API failure the result is an honest non-delivery (viaDeepLink: false). */
   isGroupTarget?: boolean;
+  /** Stop pending delivery and fallback work when the originating agent request ends. */
+  signal?: AbortSignal;
   deps: InvitationDeliveryDeps;
 }
 
@@ -59,11 +61,18 @@ export interface InvitationDeliveryResult {
   viaDeepLink: boolean;
   /** The bot itself reached the invitee — they have started the bot and not blocked it. */
   viaBotApi: boolean;
+  /** Whether a recipient transport adapter was invoked; started does not imply an ACK. */
+  dispatch: 'not_started' | 'started';
 }
 
 type InviteeRecord = ReturnType<UserRepository['findByTelegramId']>;
 
-const NOT_DELIVERED: InvitationDeliveryResult = { delivered: false, viaDeepLink: false, viaBotApi: false };
+const NOT_DELIVERED: InvitationDeliveryResult = {
+  delivered: false,
+  viaDeepLink: false,
+  viaBotApi: false,
+  dispatch: 'not_started',
+};
 
 function buildInvitationText(params: DeliverInvitationParams, invitee: InviteeRecord, eventTitle: string): string {
   const { event, lang, inviterName, inviterId, inviterUsername, inviteeId, deps } = params;
@@ -117,25 +126,31 @@ function inviteeFallbackLabel(params: DeliverInvitationParams, invitee: InviteeR
 function buildUserSessionSend(
   params: DeliverInvitationParams,
   url: string | null,
+  onDispatch: () => void,
 ): DeliverMessageParams['userSessionSend'] {
   const { event, inviterTimezone, lang, inviterId, invitationId, allowInviterSession = true } = params;
   const sendAsConnected = params.deps.sender.sendAsConnectedUser;
   if (!allowInviterSession || !event || !url || !sendAsConnected) return undefined;
   const userFirstPersonText = buildUserSessionInvitationText({ event, inviterTimezone, deepLink: url, lang });
-  return async (targetId, _text, username) =>
-    sendAsConnected(inviterId, targetId, userFirstPersonText, username, { invitationId });
+  return async (targetId, _text, username) => {
+    params.signal?.throwIfAborted();
+    onDispatch();
+    return sendAsConnected(inviterId, targetId, userFirstPersonText, username, { invitationId, signal: params.signal });
+  };
 }
 
-function buildBotSend(params: DeliverInvitationParams): DeliverMessageParams['botSend'] {
+function buildBotSend(params: DeliverInvitationParams, onDispatch: () => void): DeliverMessageParams['botSend'] {
   const { inviteeId, event, isGroupTarget = false, invitationId, eventId, lang } = params;
   const { sender } = params.deps;
   return async (recipientId, msgText) => {
+    params.signal?.throwIfAborted();
     if (recipientId !== inviteeId) return sender.sendMessage(recipientId, msgText);
     if (!sender.sendInvitation) throw new Error('sendInvitation not available');
     // A group target carries the per-member RSVP keyboard (grsvp:<eventId>:going|notgoing)
     // so any member can respond for themselves; a personal target keeps the inv: keyboard.
     // Both offer the Map button when the event's place is confirmed.
     const place = event ?? null;
+    onDispatch();
     const sent = isGroupTarget
       ? await sender.sendInvitation(recipientId, msgText, invitationId, lang, { kind: 'group', eventId, place })
       : await sender.sendInvitation(recipientId, msgText, invitationId, lang, { kind: 'personal', place });
@@ -165,16 +180,17 @@ function reportDeliveryOutcome(
   params: DeliverInvitationParams,
   result: DeliveryOutcome,
   url: string | null,
+  dispatch: InvitationDeliveryResult['dispatch'],
 ): InvitationDeliveryResult {
   const { invitationId, inviteeId, fallbackChatId } = params;
   if (result.delivered && result.messageId !== undefined) {
     deliveryLogger.info({ invitationId, inviteeId }, 'Delivered via bot API');
     persistMessageInfo(params, result.messageId);
-    return { delivered: true, viaDeepLink: false, viaBotApi: true };
+    return { delivered: true, viaDeepLink: false, viaBotApi: true, dispatch: 'started' };
   }
   if (result.delivered) {
     deliveryLogger.info({ invitationId, inviteeId }, "Delivered via the inviter's own Telegram account");
-    return { delivered: true, viaDeepLink: false, viaBotApi: false };
+    return { delivered: true, viaDeepLink: false, viaBotApi: false, dispatch: 'started' };
   }
   // Only claim "link sent to inviter" when a real link existed AND the fallback
   // message actually reached the inviter. Otherwise report honest non-delivery.
@@ -183,10 +199,15 @@ function reportDeliveryOutcome(
     { invitationId, fallbackChatId, linkSent, hadLink: url !== null, fallbackSent: result.fallbackSent === true },
     'Bot API + inviter session failed — deep-link fallback attempted',
   );
-  return { delivered: false, viaDeepLink: linkSent, viaBotApi: false };
+  return { delivered: false, viaDeepLink: linkSent, viaBotApi: false, dispatch };
 }
 
 export async function deliverInvitation(params: DeliverInvitationParams): Promise<InvitationDeliveryResult> {
+  if (params.signal?.aborted) return { ...NOT_DELIVERED };
+  let dispatch: InvitationDeliveryResult['dispatch'] = 'not_started';
+  const onDispatch = () => {
+    dispatch = 'started';
+  };
   const { invitationId, eventId, inviteeId, inviteeUsername, event, inviterLang, fallbackChatId, deps } = params;
   const { sender, userRepo, deepLinkService: deepLinkSvc, botUsername } = deps;
   if (!sender.sendInvitation) return { ...NOT_DELIVERED };
@@ -231,16 +252,17 @@ export async function deliverInvitation(params: DeliverInvitationParams): Promis
       text,
       fallbackRecipientId: fallbackChatId,
       fallbackText: fallbackMsg,
-      botSend: buildBotSend(params),
-      userSessionSend: buildUserSessionSend(params, url),
+      botSend: buildBotSend(params, onDispatch),
+      userSessionSend: buildUserSessionSend(params, url, onDispatch),
       suppressFallback: params.isGroupTarget ?? false,
     });
-    return reportDeliveryOutcome(params, result, url);
+    // Preserve the observed transport ACK in this invocation even if its request has expired.
+    return reportDeliveryOutcome(params, result, url, dispatch);
   } catch (error) {
     // Sanitize: a thrown Telegram/API error can attach the full request body (incl. the deep
     // link) as enumerable props; describeDeliveryError reads only safe scalar fields.
     deliveryLogger.error({ invitationId, inviteeId, err: describeDeliveryError(error) }, 'Delivery chain failed');
-    return { ...NOT_DELIVERED };
+    return { ...NOT_DELIVERED, dispatch };
   }
 }
 

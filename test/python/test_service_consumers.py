@@ -125,6 +125,10 @@ class ConsumerTests(unittest.IsolatedAsyncioTestCase):
                 events.append("profile")
                 raise OperationFailure()
 
+            async def resolve_peer(self, user_id):
+                events.append("profile")
+                raise OperationFailure()
+
             async def get_chat_members(self, chat_id):
                 events.append("members")
                 raise OperationFailure()
@@ -173,6 +177,7 @@ class ConsumerTests(unittest.IsolatedAsyncioTestCase):
                 {
                     "mtproto_lock": SimpleNamespace(session_lock=contextlib.nullcontext),
                     "pyrogram": SimpleNamespace(Client=Client),
+                    "pyrogram.raw.functions.users": SimpleNamespace(GetUsers=lambda **kwargs: SimpleNamespace(**kwargs)),
                 },
             ),
             contextlib.redirect_stdout(io.StringIO()),

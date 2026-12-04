@@ -18,11 +18,17 @@ export const enWorkflow = {
   writeOutcomes: {
     // What the model reads back from send_invitation: one invitation, said once.
     invitationDelivered: 'Invitation delivered',
-    invitationManual: 'Invitation created; not delivered. Please forward the link sent to your private chat.',
-    invitationFailed: 'Invitation created; not delivered.',
+    invitationManual:
+      'Invitation created; direct delivery unconfirmed. If the invitation did not arrive, forward the link sent to your private chat.',
+    invitationFailed: 'Invitation created; direct delivery unconfirmed.',
+    invitationNotAttempted: 'Invitation delivery did not start.',
+    invitationReminderManual:
+      'Direct reminder delivery unconfirmed. If the reminder did not arrive, forward the link sent to your private chat.',
+    invitationReminderFailed: 'Direct reminder delivery unconfirmed.',
     interrupted: 'The request was interrupted. Some actions may already have happened; no automatic replay will run.',
     receipt: {
-      intro: 'Done in your calendar:',
+      // Neutral like the ru line: a secretary's receipt can name another owner's calendar.
+      intro: 'Done in the calendar:',
       created: (title: string, when: string) => `Created: "${title}" — ${when}`,
       alreadyThere: (title: string, when: string) => `Already in the calendar: "${title}" — ${when}`,
       updated: (title: string, when: string) => `Updated: "${title}" — now ${when}`,
@@ -65,14 +71,18 @@ export const enWorkflow = {
         n === 1
           ? `The invitation to ${event} was created: ${who}.`
           : `The invitations to ${event} were created: ${who}.`,
+      not_attempted: (n: number, event: string, who: string) =>
+        n === 1
+          ? `The invitation to ${event} was created: ${who}. Delivery did not start.`
+          : `The invitations to ${event} were created: ${who}. Delivery did not start.`,
       manual: (n: number, event: string, who: string) =>
         n === 1
-          ? `The invitation to ${event} was created but not delivered: ${who}. Please forward the link sent to your private chat.`
-          : `The invitations to ${event} were created but not delivered: ${who}. Please forward the links sent to your private chat.`,
+          ? `The invitation to ${event} was created: ${who}. Direct delivery is unconfirmed. If the invitation did not arrive, forward the link sent to your private chat.`
+          : `The invitations to ${event} were created: ${who}. Direct delivery is unconfirmed. Forward the links from your private chat only to people who did not receive an invitation.`,
       undelivered: (n: number, event: string, who: string) =>
         n === 1
-          ? `The invitation to ${event} was created but not delivered: ${who}.`
-          : `The invitations to ${event} were created but not delivered: ${who}.`,
+          ? `The invitation to ${event} was created: ${who}. Direct delivery is unconfirmed.`
+          : `The invitations to ${event} were created: ${who}. Direct delivery is unconfirmed.`,
       rejected: (n: number, event: string, who: string) =>
         n === 1
           ? `The invitation to ${event} was not sent: ${who}.`

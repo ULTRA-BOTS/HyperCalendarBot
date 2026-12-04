@@ -7,7 +7,7 @@ import { type AgentRequestMetrics, elapsedMs } from '../request-metrics.ts';
 import type { ToolEvidence } from '../response-grounding.ts';
 import type { StreamToolCall } from '../streaming.ts';
 import type { TelegramStreamWriter } from '../telegram-stream.ts';
-import { type ExecutedToolResult, executeTool, SILENT_TOOLS } from '../tool-executor.ts';
+import { type ExecutedToolResult, executeTool, isReadOnlyCall, SILENT_TOOLS } from '../tool-executor.ts';
 import { type createToolExposure, DISCOVERY_TOOL } from '../tool-exposure.ts';
 import type { AgentContext, ToolResult } from '../types.ts';
 import type { WriteOutcomes } from '../write-outcomes.ts';
@@ -31,6 +31,8 @@ export interface ToolRunLedger {
   /** Keys of calls already executed in this run; identical repeats are answered, not executed. */
   seenToolCallKeys: Set<string>;
   writeOutcomes: WriteOutcomes;
+  /** Run-local evidence of a positive chat UI acknowledgement, separate from a calendar mutation. */
+  chatInteractionAcknowledged: boolean;
 }
 
 export interface ToolRoundEnv {
@@ -104,6 +106,27 @@ function recordExecuted(ledger: ToolRunLedger, name: string, input: ToolInput, t
   });
 }
 
+function acknowledgedChatInteraction(result: ExecutedToolResult): boolean {
+  return result.disposition === 'waiting' && result.awaitingInput?.kind === 'chat';
+}
+
+/** Keep the completed prefix usable in history without dispatching later calls. */
+function withUnstartedResults(
+  messages: MessageParam[],
+  toolCalls: readonly StreamToolCall[],
+  reason: string,
+): MessageParam[] {
+  const answeredIds = new Set(messages.flatMap((message) => (message.role === 'tool' ? [message.tool_call_id] : [])));
+  const unstarted: MessageParam[] = toolCalls
+    .filter((call) => !answeredIds.has(call.id))
+    .map((call) => ({
+      role: 'tool',
+      tool_call_id: call.id,
+      content: toolResultContent({ success: false, mutationState: 'not_applied', error: reason }),
+    }));
+  return [...messages, ...unstarted];
+}
+
 async function executeFresh(
   env: ToolRoundEnv,
   phase: ToolLoopPhase,
@@ -111,20 +134,29 @@ async function executeFresh(
   input: ToolInput,
   dedupKey: string,
   exposedThisRound: ReadonlySet<string> | undefined,
+  checkRequestActive: () => void,
 ): Promise<ExecutedToolResult> {
   const { ctx, writer, dbg, requestMetrics, exposure, ledger } = env;
-  if (tc.name !== DISCOVERY_TOOL && !SILENT_TOOLS.has(tc.name)) {
-    // Group chats: never surface raw tool arguments (invitee_id, owner_id, etc.) in the
-    // execution log — same "hide targets from other members" contract as the write receipt's
-    // ReceiptView.hideTargets (ctx.isGroup).
-    writer.setToolLabel(tc.name, ctx.isGroup ? undefined : input);
-    await writer.flush(true);
+  try {
+    if (tc.name !== DISCOVERY_TOOL && !SILENT_TOOLS.has(tc.name)) {
+      // Group chats: never surface raw tool arguments (invitee_id, owner_id, etc.) in the
+      // execution log — same "hide targets from other members" contract as the write receipt's
+      // ReceiptView.hideTargets (ctx.isGroup).
+      writer.setToolLabel(tc.name, ctx.isGroup ? undefined : input);
+      await writer.flush(true);
+    }
+  } finally {
+    // No handler has started: an expired flush must not turn into a late write.
+    checkRequestActive();
   }
 
   const toolStartedAt = performance.now();
   const toolResult =
     (exposure && exposedThisRound ? exposure.intercept(tc.name, input, exposedThisRound) : undefined) ??
     (await executeTool(ctx, tc.name, input));
+  // The actual handler returned after its chat send. Preserve this before logging or history
+  // callbacks can throw; speech waiting alone is not a Telegram acknowledgement.
+  if (acknowledgedChatInteraction(toolResult)) ledger.chatInteractionAcknowledged = true;
   const toolElapsedMs = elapsedMs(toolStartedAt);
   requestMetrics.recordTool(toolElapsedMs);
   if (phase === 'main') {
@@ -154,6 +186,27 @@ async function executeFresh(
   return toolResult;
 }
 
+function stopToolRound(
+  env: ToolRoundEnv,
+  messages: MessageParam[],
+  toolCalls: readonly StreamToolCall[],
+  skipPersistIds: Set<string>,
+  waiting: boolean,
+): ToolRoundOutcome {
+  const { ctx, writer } = env;
+  // commitIntermediate() is skipped on purpose: this round's prose (the model's final,
+  // not-yet-validated claim) must never be folded into the trusted "⚙️ Execution log" as if
+  // it were a tool result. finalize()'s own trailing sweep still commits already-marked toolLines.
+  writer.clearToolLabel();
+  if (!ctx.supplementMode && messages.length > 0) {
+    env.saveResults(
+      withUnstartedResults(messages, toolCalls, 'An earlier tool ended this round. This tool was not dispatched.'),
+      skipPersistIds,
+    );
+  }
+  return { messages, stop: { waiting } };
+}
+
 /**
  * Runs the calls of one round. The first call that asks to stop the loop ends the round: its
  * result, and those before it, are persisted and the rest are not run.
@@ -166,14 +219,51 @@ export async function runToolCalls(
   exposedThisRound: ReadonlySet<string> | undefined,
   skipPersistIds: Set<string>,
 ): Promise<ToolRoundOutcome> {
-  const { ctx, writer, dbg, ledger } = env;
+  const { ctx, dbg, ledger } = env;
   const messages: MessageParam[] = [];
+  const checkRequestActive = () => {
+    const signal = ctx.requestSignal;
+    if (!signal?.aborted) return;
+    if (!ctx.supplementMode) {
+      // Only before dispatch or after an actual returned result: every remaining call is unstarted.
+      env.saveResults(
+        withUnstartedResults(
+          messages,
+          toolCalls,
+          'Request ended before this tool was dispatched. No operation was performed.',
+        ),
+        skipPersistIds,
+      );
+    }
+    signal.throwIfAborted();
+  };
 
   for (const tc of toolCalls) {
+    checkRequestActive();
     const input = parseToolInput(tc, phase);
     if (phase === 'main') {
       aiLogger.info({ tool: tc.name, input, userId: ctx.user.telegram_id, chatId: ctx.chatId }, 'Tool call');
       dbg?.logToolCall(tc.name, input);
+    }
+
+    // Delivery and profile contact save already ran in the picker. A receipt continuation is
+    // read-only from its first tool call, including provider fallback and every prose rewrite.
+    // Enforce this before dispatch or dedup; neither model arguments nor loop phase grant writes.
+    if (ctx.invitationDeliveryReceipts?.length && tc.name !== DISCOVERY_TOOL && !isReadOnlyCall(tc.name, input)) {
+      const refused: ExecutedToolResult = {
+        success: false,
+        error:
+          'This tool call is not permitted in a picker continuation. Report the existing outcomes or use read tools. An explicit new user request is required before sending or changing anything else.',
+        mutationState: 'not_applied',
+        disposition: 'failed',
+      };
+      aiLogger.warn({ requestId: env.requestId, tool: tc.name }, 'Blocked unauthorized picker continuation action');
+      dbg?.logToolResult(tc.name, false, undefined, refused.error);
+      // The continuation did not request another calendar write. Keep the refusal as tool
+      // evidence without turning the existing picker outcome into a failed write receipt.
+      recordExecuted(ledger, tc.name, input, refused);
+      messages.push({ role: 'tool', tool_call_id: tc.id, content: toolResultContent(refused) });
+      continue;
     }
 
     const dedupKey = toolCallKey(tc.name, input);
@@ -182,16 +272,14 @@ export async function runToolCalls(
       continue;
     }
 
-    const toolResult = await executeFresh(env, phase, tc, input, dedupKey, exposedThisRound);
+    const toolResult = await executeFresh(env, phase, tc, input, dedupKey, exposedThisRound, checkRequestActive);
     messages.push({ role: 'tool', tool_call_id: tc.id, content: toolResultContent(toolResult) });
+    // A positively acknowledged question already owns the next user input. Honour its handoff
+    // even if the request expired during the send; no later tool may start.
+    if (!(toolResult.stopLoop && acknowledgedChatInteraction(toolResult))) checkRequestActive();
 
     if (toolResult.stopLoop) {
-      // commitIntermediate() is skipped on purpose: this round's prose (the model's final,
-      // not-yet-validated claim) must never be folded into the trusted "⚙️ Execution log" as if
-      // it were a tool result. finalize()'s own trailing sweep still commits already-marked toolLines.
-      writer.clearToolLabel();
-      if (!ctx.supplementMode && messages.length > 0) env.saveResults(messages, skipPersistIds);
-      return { messages, stop: { waiting: toolResult.disposition === 'waiting' } };
+      return stopToolRound(env, messages, toolCalls, skipPersistIds, toolResult.disposition === 'waiting');
     }
   }
   return { messages, stop: null };

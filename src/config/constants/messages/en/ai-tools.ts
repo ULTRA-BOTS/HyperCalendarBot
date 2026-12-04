@@ -221,10 +221,10 @@ export const enAiTools = {
       eventShared: (title: string, id: number, targetType: string, targetId: number) =>
         `Event "${title}" shared (id: ${id}, target: ${targetType} ${targetId}).`,
       invitationCreated: (invId: number, eventId: number, inviteeId: number) =>
-        `Invitation created (id: ${invId}, event: ${eventId}, invitee: ${inviteeId}). Notification is being sent in background.`,
+        `Invitation created (id: ${invId}, event: ${eventId}, invitee: ${inviteeId}).`,
       invitationCancelled: (id: number) => `Invitation ${id} cancelled.`,
-      invitationReminderQueued: (userId: number) =>
-        `Invitation reminder queued for user ${userId}. Notification is being sent in background.`,
+      invitationReminderResult: (userId: number, outcome: string) =>
+        `Invitation reminder for user ${userId}: ${outcome}`,
       noInvitations: (title: string) => `No invitations for event "${title}".`,
       invitationsFor: (title: string, id: number, lines: string) => `Invitations for "${title}" (id: ${id}):\n${lines}`,
       rsvpSelf: 'you',
@@ -253,9 +253,9 @@ export const enAiTools = {
       editProposalSubmitted: (id: number) =>
         `Edit proposal submitted (id: ${id}). The event creator will be notified to accept or reject.`,
       deliveryFallbackWithLink: (eventTitle: string, invitee: string, url: string) =>
-        `⚠️ Could not deliver invitation to ${invitee} for "${eventTitle}" directly. Forward this link to the invitee: ${url}`,
+        `⚠️ Could not confirm direct delivery of the invitation to ${invitee} for "${eventTitle}". If the invitation did not arrive, forward this link to the invitee: ${url}`,
       deliveryFallbackNoLink: (eventTitle: string, invitee: string) =>
-        `⚠️ Could not deliver invitation to ${invitee} for "${eventTitle}" directly.`,
+        `⚠️ Could not confirm direct delivery of the invitation to ${invitee} for "${eventTitle}".`,
       userSessionInvitation: (args: {
         title: string;
         dateLine: string;

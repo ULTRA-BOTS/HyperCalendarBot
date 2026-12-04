@@ -224,10 +224,10 @@ export const ruAiTools = {
       eventShared: (title: string, id: number, targetType: string, targetId: number) =>
         `Событие «${title}» опубликовано (id: ${id}, получатель: ${targetType} ${targetId}).`,
       invitationCreated: (invId: number, eventId: number, inviteeId: number) =>
-        `Приглашение создано (id: ${invId}, событие: ${eventId}, приглашённый: ${inviteeId}). Уведомление отправляется в фоне.`,
+        `Приглашение создано (id: ${invId}, событие: ${eventId}, приглашённый: ${inviteeId}).`,
       invitationCancelled: (id: number) => `Приглашение ${id} отменено.`,
-      invitationReminderQueued: (userId: number) =>
-        `Напоминание о приглашении поставлено в очередь (пользователь ${userId}). Уведомление отправляется в фоне.`,
+      invitationReminderResult: (userId: number, outcome: string) =>
+        `Напоминание о приглашении (пользователь ${userId}): ${outcome}`,
       noInvitations: (title: string) => `Для события «${title}» нет приглашений.`,
       invitationsFor: (title: string, id: number, lines: string) => `Приглашения для «${title}» (id: ${id}):\n${lines}`,
       rsvpSelf: 'вы',
@@ -256,9 +256,9 @@ export const ruAiTools = {
       editProposalSubmitted: (id: number) =>
         `Предложение изменений отправлено (id: ${id}). Создатель события получит уведомление.`,
       deliveryFallbackWithLink: (eventTitle: string, invitee: string, url: string) =>
-        `⚠️ Не удалось доставить приглашение для ${invitee} на «${eventTitle}» напрямую. Перешлите ссылку получателю: ${url}`,
+        `⚠️ Не удалось подтвердить прямую доставку приглашения для ${invitee} на «${eventTitle}». Если приглашение не пришло, перешлите ссылку получателю: ${url}`,
       deliveryFallbackNoLink: (eventTitle: string, invitee: string) =>
-        `⚠️ Не удалось доставить приглашение для ${invitee} на «${eventTitle}» напрямую.`,
+        `⚠️ Не удалось подтвердить прямую доставку приглашения для ${invitee} на «${eventTitle}».`,
       userSessionInvitation: (args: {
         title: string;
         dateLine: string;

@@ -47,6 +47,13 @@ export interface GuardPlan {
   interrupted: boolean;
 }
 
+/** A chat handoff can still acknowledge prior writes; it never replays them to repair prose. */
+function shouldConfirmWrites(state: TurnState, finished: boolean, chatAcknowledged: boolean): boolean {
+  if (state.termination === 'waiting' && chatAcknowledged) return true;
+  const verdictNeedsReceipt = state.validation.verdict === 'unavailable' || state.validation.verdict === 'rejected';
+  return verdictNeedsReceipt && state.responseUnverified && finished;
+}
+
 /**
  * One evidence guard for every exit, including validation retries and partial streams.
  * Clarification UI is already delivered by the handler; it is never a completed write.
@@ -55,16 +62,19 @@ export function planGuard(ctx: AgentContext, state: TurnState, runFailed: boolea
   const { writeOutcomes, toolEvidence } = ledger;
   const { termination, responseUnverified } = state;
   const view = receiptView(ctx);
-  // A validator outage says nothing about the answer and never justifies "interrupted": when every
-  // write of a finished run landed cleanly, the reply is a receipt built from those results alone.
-  const receipt =
-    state.validation.verdict === 'unavailable' && responseUnverified && !runFailed
-      ? buildReceiptConfirmation(view, toolEvidence, writeOutcomes)
-      : null;
+  // Neither a validator outage nor a rejected answer means the run was cut short, so neither justifies
+  // "interrupted": when every write of a finished run landed cleanly, the reply is a receipt built
+  // from those results alone and the unverified prose stays out (#998). A run that threw, or whose
+  // corrective retry stopped without a final answer, did not finish and says so.
+  const finished = !runFailed && !state.retryUnfinished;
   const outage = state.validation.verdict === 'unavailable';
-  const interrupted = (runFailed || (responseUnverified && !outage)) && writeOutcomes.mayHaveMutated;
+  const receipt = shouldConfirmWrites(state, finished, ledger.chatInteractionAcknowledged)
+    ? buildReceiptConfirmation(view, toolEvidence, writeOutcomes)
+    : null;
+  const interrupted = (!finished || (responseUnverified && !outage)) && writeOutcomes.mayHaveMutated;
   const evidence = receipt ?? writeOutcomes.finalNotice(view, interrupted);
-  const silent = guardIsSilent(ctx, termination, writeOutcomes, evidence);
+  const showWaitingEvidence = ledger.chatInteractionAcknowledged && writeOutcomes.mayHaveMutated && evidence !== null;
+  const silent = guardIsSilent(ctx, termination, writeOutcomes, evidence, showWaitingEvidence);
   const validationNotice =
     responseUnverified && !silent && !evidence && termination !== 'waiting'
       ? unverifiedNotice(ctx, state, toolEvidence)
@@ -84,6 +94,7 @@ function guardIsSilent(
   termination: TurnState['termination'],
   writeOutcomes: ToolRunLedger['writeOutcomes'],
   evidence: string | null,
+  showWaitingEvidence: boolean,
 ): boolean {
   // A supplement is optional text and stays quiet when guarded, unless it may have changed the
   // calendar: then the receipt is its reply, or the user would never learn of the change.
@@ -91,7 +102,7 @@ function guardIsSilent(
   return Boolean(
     supplementQuiet ||
       ctx.wasExplicitInvocation === false ||
-      (termination === 'waiting' && !writeOutcomes.speechQuestion),
+      (termination === 'waiting' && !writeOutcomes.speechQuestion && !showWaitingEvidence),
   );
 }
 
@@ -111,7 +122,7 @@ function applyGuard(writer: TelegramStreamWriter, plan: GuardPlan, state: TurnSt
   if (plan.silent) return;
   const { speechQuestion } = ledger.writeOutcomes;
   const waiting = state.termination === 'waiting';
-  if (plan.evidence && !waiting) writer.appendText(plan.evidence);
+  if (plan.evidence && (!waiting || ledger.chatInteractionAcknowledged)) writer.appendText(plan.evidence);
   if (plan.validationNotice) writer.appendText(plan.validationNotice);
   if (waiting && speechQuestion) writer.appendText(speechQuestion);
 }
@@ -307,7 +318,9 @@ export async function finishTurn(
   const answeredByTool = writes === null && writeOutcomes.toolAnswered;
   const unansweredNotice = replaceSilentDraft(env, state, failure.failed, plan, writes, answeredByTool);
   persistTurnTail(env, state, plan, unansweredNotice, deps.saveTurn);
-  if (failure.failed && !plan.evidence && !plan.validationNotice) deps.announceFailure(failure.error, failure.retry);
+  if (failure.failed && !ledger.chatInteractionAcknowledged && !plan.evidence && !plan.validationNotice) {
+    deps.announceFailure(failure.error, failure.retry);
+  }
 
   if (!failure.failed && !state.responseUnverified && !ctx.supplementMode) {
     // The bot answered — any comeback it promised earlier is now settled.

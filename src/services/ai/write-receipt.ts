@@ -153,7 +153,7 @@ export interface ReceiptView {
  * receipt would never arrive. Those characters become look-alikes, and line breaks collapse so
  * a title cannot pass itself off as another receipt line.
  */
-function inert(text: string): string {
+export function inert(text: string): string {
   return text.replace(/\s+/g, ' ').trim().replace(/\*/g, '∗').replace(/_/g, '＿').replace(/`/g, 'ˋ');
 }
 
@@ -202,11 +202,20 @@ export function receiptView(ctx: AgentContext): ReceiptView {
 
 type Tr = Messages['writeOutcomes'];
 type Standing = 'done' | 'rejected' | 'unknown' | 'skipped';
-type InviteStanding = 'sent' | 'created' | 'manual' | 'undelivered' | 'rejected' | 'unknown' | 'skipped';
+type InviteStanding =
+  | 'sent'
+  | 'created'
+  | 'manual'
+  | 'not_attempted'
+  | 'undelivered'
+  | 'rejected'
+  | 'unknown'
+  | 'skipped';
 const INVITE_ORDER: readonly InviteStanding[] = [
   'sent',
   'created',
   'manual',
+  'not_attempted',
   'undelivered',
   'rejected',
   'unknown',
@@ -229,6 +238,7 @@ function inviteStandingOf(outcome: WriteOutcome): InviteStanding {
   if (standing !== 'done') return standing;
   if (outcome.effect?.kind !== 'invitation') return 'created';
   if (outcome.effect.delivery === 'delivered') return 'sent';
+  if (outcome.effect.delivery === 'not_attempted') return 'not_attempted';
   return outcome.effect.delivery === 'manual_forward' ? 'manual' : 'undelivered';
 }
 
@@ -359,6 +369,7 @@ function effectText(outcome: WriteOutcome, ref: EventRef | null, tr: Tr): string
       delivered: tr.invitationDelivered,
       manual_forward: tr.invitationManual,
       failed: tr.invitationFailed,
+      not_attempted: tr.invitationNotAttempted,
     }[outcome.effect.delivery];
   }
   return outcome.effect?.kind === 'attendance_declined' ? tr.attendanceDeclined(ref?.title ?? null) : null;

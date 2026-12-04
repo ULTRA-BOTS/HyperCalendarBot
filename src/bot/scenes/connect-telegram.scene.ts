@@ -3,14 +3,9 @@
 import { Scene } from '@gramio/scenes';
 import { InlineKeyboard, Keyboard } from 'gramio';
 import { type Messages, maskPhone, t } from '../../config/constants.ts';
-import type { ContactRepository } from '../../database/repositories/contact.repository.ts';
-import type { EventRepository } from '../../database/repositories/event.repository.ts';
 import type { TelegramSessionRepository } from '../../database/repositories/telegram-session.repository.ts';
-import type { UserRepository } from '../../database/repositories/user.repository.ts';
+import { describeDeliveryError } from '../../services/ai/deliver-message.ts';
 import { decryptString, encryptBlob, encryptString } from '../../services/crypto/session-crypto.ts';
-import type { DeepLinkService } from '../../services/sharing/deep-link-service.ts';
-import type { InvitationService } from '../../services/sharing/invitation-service.ts';
-import { buildUserSessionInvitationText } from '../../services/telegram-session/invitation-text.ts';
 import {
   type BridgeError,
   type BridgeResult,
@@ -20,6 +15,12 @@ import {
 import { formatDateShort, formatTime } from '../../utils/date.ts';
 import { logger } from '../../utils/logger.ts';
 import type { UserResolverComposer } from '../middleware/user-resolver.ts';
+import {
+  beginPostConnectInvitations,
+  type PostConnectInvitationDeps,
+  postConnectInvitationSummary,
+  resolveInviteeUsername,
+} from './connect-telegram-invitations.ts';
 
 export interface ConnectTelegramConfig {
   TELEGRAM_SESSION_MASTER_KEY?: string;
@@ -106,21 +107,10 @@ const CB_RECONNECT = `${CB_PREFIX}:reconnect`;
 const CB_SKIP_PENDING = `${CB_PREFIX}:skip_pending`;
 const CB_CANCEL_AUTH = `${CB_PREFIX}:cancel_auth`;
 
-export interface ConnectTelegramDeps {
-  eventRepo: EventRepository;
-  userRepo: UserRepository;
-  contactRepo: ContactRepository;
-  invitationService: InvitationService;
-  sendAsConnectedUser?: (
-    inviterId: number,
-    targetId: number,
-    text: string,
-    username?: string,
-    meta?: { invitationId?: number },
-  ) => Promise<boolean>;
-  deepLinkService?: DeepLinkService;
-  botUsername?: string;
-}
+export type ConnectTelegramDeps = PostConnectInvitationDeps;
+
+/** A late result may report only to the same private wizard invocation that started it. */
+const pendingDeliveryOwners = new Map<number, symbol>();
 
 // --- Ending the wizard ---
 
@@ -219,7 +209,12 @@ interface WizardMessageContext {
 
 interface PendingInvitationContext extends WizardExitContext {
   data: string | undefined;
-  answer: () => Promise<unknown>;
+  chatId: number | undefined;
+  answer: (text?: string) => Promise<unknown>;
+  send: (text: string, options?: SendOptions) => Promise<{ id: number }>;
+  bot: {
+    api: { editMessageText: (params: { chat_id: number; message_id: number; text: string }) => Promise<unknown> };
+  };
   scene: Pick<WizardSceneAccess, 'exit' | 'params'>;
 }
 
@@ -324,6 +319,7 @@ async function handleAuthCallback(context: AuthCallbackContext, ct: ConnectTeleg
 
 async function showConsent(context: WizardExitContext, env: StepEnv): Promise<void> {
   const { ct, userId, config, sessionRepo } = env;
+  pendingDeliveryOwners.delete(userId);
   if (!config.TELEGRAM_SESSION_MASTER_KEY) {
     await abortWizardWith(context, ct.featureUnavailable);
     return;
@@ -614,75 +610,73 @@ async function handlePasswordStep(context: WizardMessageContext, env: StepEnv): 
   else await handlePasswordRejected(context, env, result, attempts, sessionPath);
 }
 
-/** Sends the pending invitation to every invitee; returns how many were created. */
-function sendPendingInvitations(
-  deps: ConnectTelegramDeps,
-  userId: number,
-  eventId: number,
-  inviteeIds: number[],
-  lang: 'en' | 'ru',
-): number {
-  let sentCount = 0;
-  for (const inviteeId of inviteeIds) {
-    const inviteeUsername = resolveInviteeUsername(deps, userId, inviteeId);
-    const result = deps.invitationService.sendInvitation(eventId, userId, inviteeId, inviteeUsername);
-
-    if (result.success && result.invitation) {
-      sentCount++;
-      deliverPostConnectInvitation(deps, userId, eventId, inviteeId, inviteeUsername, result.invitation.id, lang);
-    } else {
-      sceneLogger.warn({ userId, eventId, inviteeId, error: result.error }, 'Batch invitation failed for invitee');
-    }
-  }
-  return sentCount;
-}
-
 async function handlePendingInvitationStep(context: PendingInvitationContext, env: StepEnv): Promise<void> {
   const { data } = context;
   if (!data) return;
-
+  const { deps, ct, userId, sessionRepo } = env;
+  if (context.chatId !== userId) {
+    await context.answer(ct.privateOnly);
+    return;
+  }
   if (data === CB_SKIP_PENDING) {
+    pendingDeliveryOwners.delete(userId);
     await context.answer();
     await context.scene.exit();
     return;
   }
-
-  // ct:send_all:{eventId} — batch send to all pending invitees
   if (!data.startsWith(`${CB_PREFIX}:send_all:`)) return;
-  await context.answer();
-
-  const { deps, ct, userId } = env;
-  if (!deps) {
-    sceneLogger.warn({ userId }, 'Post-connect deps not available');
-    await abortWizardWith(context, ct.featureUnavailable);
+  if (pendingDeliveryOwners.has(userId)) {
+    await context.answer(ct.pendingAlreadyRunning);
     return;
   }
-
-  const eventId = Number.parseInt(data.split(':')[2]!, 10);
-  if (Number.isNaN(eventId)) {
-    sceneLogger.warn({ userId, data }, 'Invalid send_all callback data');
+  const eventId = Number(data.slice(`${CB_PREFIX}:send_all:`.length));
+  const inviteeIds = context.scene.params?.pendingInviteeIds ?? [];
+  if (
+    !Number.isSafeInteger(eventId) ||
+    eventId <= 0 ||
+    eventId !== context.scene.params?.pendingEventId ||
+    inviteeIds.some((id) => !Number.isSafeInteger(id) || id <= 0)
+  ) {
+    await context.answer();
     await context.scene.exit();
     return;
   }
-
-  const inviteeIds = context.scene.params?.pendingInviteeIds ?? [];
-  const sentCount = sendPendingInvitations(deps, userId, eventId, inviteeIds, env.lang);
-  sceneLogger.info({ userId, eventId, total: inviteeIds.length, sent: sentCount }, 'Batch post-connect invitations');
-  await context.send(ct.pendingSent(sentCount || inviteeIds.length));
-  await context.scene.exit();
+  const owner = Symbol('post-connect-delivery');
+  pendingDeliveryOwners.set(userId, owner);
+  try {
+    await context.answer().catch((err) => {
+      sceneLogger.warn(
+        { err: describeDeliveryError(err), userId, eventId },
+        'Could not acknowledge the authorized post-connect send tap',
+      );
+    });
+    if (pendingDeliveryOwners.get(userId) !== owner) return;
+    if (!deps) {
+      await abortWizardWith(context, ct.featureUnavailable);
+      return;
+    }
+    const batch = beginPostConnectInvitations(deps, sessionRepo, userId, eventId, inviteeIds, env.lang);
+    const acknowledgement = await context.send(postConnectInvitationSummary(eventId, batch.initial, env.lang));
+    if (pendingDeliveryOwners.get(userId) !== owner) return;
+    // End this wizard before waiting for transport. The private acknowledgement's exact message id
+    // belongs to this invocation; a newer wizard invalidates the token before any late edit.
+    await context.scene.exit();
+    const receipts = await batch.completion;
+    if (pendingDeliveryOwners.get(userId) !== owner) return;
+    if (batch.initial.some((receipt) => receipt.outcome === 'pending'))
+      await context.bot.api.editMessageText({
+        chat_id: userId,
+        message_id: acknowledgement.id,
+        text: postConnectInvitationSummary(eventId, receipts, env.lang),
+      });
+  } catch (err) {
+    sceneLogger.warn({ err: describeDeliveryError(err), userId, eventId }, 'Post-connect result could not be reported');
+  } finally {
+    if (pendingDeliveryOwners.get(userId) === owner) pendingDeliveryOwners.delete(userId);
+  }
 }
 
 // --- Helpers ---
-
-function resolveInviteeUsername(deps: ConnectTelegramDeps, ownerUserId: number, inviteeId: number): string | undefined {
-  const user = deps.userRepo.findByTelegramId(inviteeId);
-  if (user?.username) return user.username;
-
-  const contact = deps.contactRepo.findByTelegramId(ownerUserId, inviteeId);
-  if (contact?.username) return contact.username;
-
-  return undefined;
-}
 
 function resolveInviteeName(deps: ConnectTelegramDeps, ownerUserId: number, inviteeId: number): string {
   const user = deps.userRepo.findByTelegramId(inviteeId);
@@ -695,52 +689,6 @@ function resolveInviteeName(deps: ConnectTelegramDeps, ownerUserId: number, invi
   if (contact?.username) return `@${contact.username}`;
 
   return `User ${inviteeId}`;
-}
-
-// --- Delivery helper ---
-
-/**
- * Fire-and-forget: sends the invitation via the user's connected Telegram session.
- * Falls back silently (invitation DB record already created, bot API delivery
- * will happen via the normal pipeline if this fails).
- */
-function deliverPostConnectInvitation(
-  deps: ConnectTelegramDeps,
-  inviterId: number,
-  eventId: number,
-  inviteeId: number,
-  inviteeUsername: string | undefined,
-  invitationId: number,
-  lang: 'en' | 'ru',
-): void {
-  if (!deps.sendAsConnectedUser) {
-    sceneLogger.warn({ inviterId, eventId }, 'sendAsConnectedUser not available — skipping delivery');
-    return;
-  }
-
-  const event = deps.eventRepo.findById(eventId, inviterId);
-  if (!event) return;
-
-  const inviter = deps.userRepo.findByTelegramId(inviterId);
-  const inviterTimezone = inviter?.timezone ?? 'UTC';
-
-  // Build deep link for the invitee to respond
-  let deepLink: string | undefined;
-  if (deps.deepLinkService && deps.botUsername) {
-    const link = deps.deepLinkService.createInvitationLink(invitationId, eventId, inviterId);
-    deepLink = deps.deepLinkService.generateUrl(link.code, deps.botUsername);
-  }
-
-  if (!deepLink) {
-    sceneLogger.warn({ inviterId, eventId }, 'Deep link unavailable — skipping user-session delivery');
-    return;
-  }
-
-  const text = buildUserSessionInvitationText({ event, inviterTimezone, deepLink, lang });
-
-  deps
-    .sendAsConnectedUser(inviterId, inviteeId, text, inviteeUsername, { invitationId })
-    .catch((err) => sceneLogger.warn({ err, inviterId, inviteeId, eventId }, 'Post-connect delivery failed'));
 }
 
 // --- Finalize helper ---

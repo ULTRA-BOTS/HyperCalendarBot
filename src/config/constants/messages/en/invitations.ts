@@ -21,9 +21,13 @@ export const enInvitations = {
   invite_picker_sending: '📨 Sending invitations…',
   invite_group_sending: '📨 Sending invitation…',
   invite_status_delivered: (name: string) => `✅ ${name}`,
-  invite_status_deeplink: (name: string) => `🔗 ${name} — link sent to you to forward`,
-  invite_status_failed: (name: string) => `❌ ${name} — not delivered`,
+  invite_status_deeplink: (name: string) =>
+    `🔗 ${name} — direct delivery unconfirmed; link sent to you to forward if needed`,
+  invite_status_failed: (name: string) => `⚠️ ${name} — direct delivery unconfirmed`,
   invite_status_error: (name: string, error: string) => `❌ ${name}: ${error}`,
+  invite_status_creation_unknown: (name: string) =>
+    `⚠️ ${name}: invitation creation unconfirmed; delivery did not start`,
+  invite_status_not_attempted: (name: string) => `⏸ ${name}: invitation created; delivery did not start`,
   invite_status_not_configured: (name: string) => `❌ ${name}: invitations not configured`,
   invitation_accepted: '✅ Invitation accepted',
   invitation_declined: '❌ Invitation declined',

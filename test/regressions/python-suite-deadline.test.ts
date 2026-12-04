@@ -13,5 +13,5 @@ test('a hung child is killed at the deadline even when a grandchild holds its pi
 
 test('a child that finishes in time reports its real exit code and no timeout', () => {
   const run = runWithDeadline(['sh', '-c', 'echo done; exit 3'], '/', 10_000);
-  expect(run).toEqual({ output: 'done\n', exitCode: 3, signal: null, timedOut: false });
+  expect(run).toEqual({ output: 'done\n', stdout: 'done\n', exitCode: 3, signal: null, timedOut: false });
 });

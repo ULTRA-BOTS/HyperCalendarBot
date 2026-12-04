@@ -127,7 +127,7 @@ describe('deliverInvitation', () => {
 
     const result = await deliverInvitation(baseParams({ invitationId: invId, deps: makeDeps(sender) }));
 
-    expect(result).toEqual({ delivered: true, viaDeepLink: false, viaBotApi: true });
+    expect(result).toEqual({ delivered: true, viaDeepLink: false, viaBotApi: true, dispatch: 'started' });
     expect(sentInvId).toBe(invId);
     const stored = invitationRepo.findById(invId);
     expect(stored?.message_id).toBe(42);
@@ -161,7 +161,7 @@ describe('deliverInvitation', () => {
       `inviter-session:${INVITER_ID}->${INVITEE_ID}`,
       `to-inviter:${INVITER_ID}:link`,
     ]);
-    expect(result).toEqual({ delivered: false, viaDeepLink: true, viaBotApi: false });
+    expect(result).toEqual({ delivered: false, viaDeepLink: true, viaBotApi: false, dispatch: 'started' });
   });
 
   test('inviter without a connected session: Bot API, then a deep link to the inviter — nothing else sends', async () => {
@@ -192,7 +192,7 @@ describe('deliverInvitation', () => {
     );
 
     expect(attempts).toEqual([`bot-api:${INVITEE_ID}`, `to-inviter:${INVITER_ID}:link`]);
-    expect(result).toEqual({ delivered: false, viaDeepLink: true, viaBotApi: false });
+    expect(result).toEqual({ delivered: false, viaDeepLink: true, viaBotApi: false, dispatch: 'started' });
   });
 
   test("bot API fails, the inviter's own session succeeds → delivered, no deep link", async () => {
@@ -209,7 +209,7 @@ describe('deliverInvitation', () => {
 
     const result = await deliverInvitation(baseParams({ invitationId: invId, deps: makeDeps(sender), event }));
 
-    expect(result).toEqual({ delivered: true, viaDeepLink: false, viaBotApi: false });
+    expect(result).toEqual({ delivered: true, viaDeepLink: false, viaBotApi: false, dispatch: 'started' });
     expect(connectedCalled).toBe(true);
   });
 
@@ -246,7 +246,7 @@ describe('deliverInvitation', () => {
       eventId: event.id,
     });
 
-    expect(result).toEqual({ delivered: true, viaDeepLink: false, viaBotApi: false });
+    expect(result).toEqual({ delivered: true, viaDeepLink: false, viaBotApi: false, dispatch: 'started' });
     expect(firstPersonTexts).toHaveLength(1);
     expect(firstPersonTexts[0]).toContain(`📍 Кафе Ромашка — ул. Примерная, 1, Москва\n${mapUrl}`);
     expect(firstPersonTexts[0]).not.toContain('кафе у парка');
@@ -272,7 +272,7 @@ describe('deliverInvitation', () => {
       baseParams({ invitationId: invId, deps: makeDeps(sender), allowInviterSession: false, event: seedEvent }),
     );
 
-    expect(result).toEqual({ delivered: false, viaDeepLink: true, viaBotApi: false });
+    expect(result).toEqual({ delivered: false, viaDeepLink: true, viaBotApi: false, dispatch: 'started' });
     expect(sessionCalled).toBe(false);
     const fallback = sentMessages.find((m) => m.chatId === INVITER_ID);
     expect(fallback!.text).toContain('t.me/TestBot');
@@ -297,7 +297,7 @@ describe('deliverInvitation', () => {
     // A forward deep-link is meaningless for a group target: it resolves in a USER's private
     // /start and callbacks auth against the user's telegram_id, not the group. So no fallback
     // is sent and the result is an honest non-delivery — never a "link sent" claim.
-    expect(result).toEqual({ delivered: false, viaDeepLink: false, viaBotApi: false });
+    expect(result).toEqual({ delivered: false, viaDeepLink: false, viaBotApi: false, dispatch: 'started' });
     expect(sentMessages.find((m) => m.chatId === INVITER_ID)).toBeUndefined();
   });
 
@@ -318,7 +318,7 @@ describe('deliverInvitation', () => {
       isGroupTarget: true,
     });
 
-    expect(result).toEqual({ delivered: true, viaDeepLink: false, viaBotApi: true });
+    expect(result).toEqual({ delivered: true, viaDeepLink: false, viaBotApi: true, dispatch: 'started' });
     // A group target must carry the grsvp per-member keyboard keyed by eventId (not the invitation
     // id), so any member can respond for themselves — never the personal inv: keyboard.
     expect(variant).toEqual({
@@ -345,7 +345,7 @@ describe('deliverInvitation', () => {
       baseParams({ invitationId: invId, deps: makeDeps(sender), event: seedEvent }),
     );
 
-    expect(result).toEqual({ delivered: true, viaDeepLink: false, viaBotApi: true });
+    expect(result).toEqual({ delivered: true, viaDeepLink: false, viaBotApi: true, dispatch: 'started' });
     // The personal inv: keyboard, with the event so a confirmed place adds the Map button
     expect(variant).toEqual({ kind: 'personal', place: expect.objectContaining({ id: seedEvent.id }) });
     expect(sawLang).toBe('en');
@@ -371,7 +371,7 @@ describe('deliverInvitation', () => {
 
     // No deep link could be built → the fallback message has no link, so reporting
     // "link sent" would be a lie. viaDeepLink must be false (→ honest "not delivered").
-    expect(result).toEqual({ delivered: false, viaDeepLink: false, viaBotApi: false });
+    expect(result).toEqual({ delivered: false, viaDeepLink: false, viaBotApi: false, dispatch: 'started' });
     const fallback = sentMessages.find((m) => m.chatId === INVITER_ID);
     expect(fallback).toBeDefined();
     expect(fallback!.text).not.toContain('t.me');
@@ -397,7 +397,7 @@ describe('deliverInvitation', () => {
 
     // The link existed but the fallback message never reached the inviter → no honest
     // claim of "link sent" can be made.
-    expect(result).toEqual({ delivered: false, viaDeepLink: false, viaBotApi: false });
+    expect(result).toEqual({ delivered: false, viaDeepLink: false, viaBotApi: false, dispatch: 'started' });
     expect(sessionCalled).toBe(true);
   });
 
@@ -421,13 +421,14 @@ describe('deliverInvitation', () => {
       baseParams({ invitationId: invId, deps: makeDeps(sender), event: null, lang: 'en', inviterLang: 'ru' }),
     );
 
-    expect(result).toEqual({ delivered: false, viaDeepLink: true, viaBotApi: false });
+    expect(result).toEqual({ delivered: false, viaDeepLink: true, viaBotApi: false, dispatch: 'started' });
     // The invitee-facing invitation stays in the invitee's language.
     expect(inviteeText).toContain('invitation from');
     // The fallback/forwarding message goes to the inviter and must be in the inviter's language.
     const fallback = sentToInviter.join('\n');
-    expect(fallback).toContain('Перешлите ссылку получателю');
-    expect(fallback).not.toContain('Forward this link');
+    expect(fallback).toContain('Не удалось подтвердить прямую доставку');
+    expect(fallback).toContain('Если приглашение не пришло, перешлите ссылку получателю');
+    expect(fallback).not.toContain('Could not confirm direct delivery');
   });
 
   test('setMessageInfo throw after a successful send → still delivered (no false non-delivery, no duplicate)', async () => {
@@ -441,7 +442,7 @@ describe('deliverInvitation', () => {
       throw new Error('db write failed');
     });
     const result = await deliverInvitation(baseParams({ invitationId: invId, deps: makeDeps(sender) }));
-    expect(result).toEqual({ delivered: true, viaDeepLink: false, viaBotApi: true });
+    expect(result).toEqual({ delivered: true, viaDeepLink: false, viaBotApi: true, dispatch: 'started' });
   });
 
   test('createInvitationLink throws but Bot API succeeds → delivered, no deep link', async () => {
@@ -460,7 +461,7 @@ describe('deliverInvitation', () => {
       throw new Error('deep-link creation failed');
     });
     const result = await deliverInvitation(baseParams({ invitationId: invId, deps: makeDeps(sender) }));
-    expect(result).toEqual({ delivered: true, viaDeepLink: false, viaBotApi: true });
+    expect(result).toEqual({ delivered: true, viaDeepLink: false, viaBotApi: true, dispatch: 'started' });
     expect(sentInvId).toBe(invId);
   });
 
@@ -480,7 +481,7 @@ describe('deliverInvitation', () => {
     const result = await deliverInvitation(baseParams({ invitationId: invId, deps: makeDeps(sender) }));
     // No link could be built → MTProto (which needs the link) is skipped and the inviter fallback
     // uses the no-link variant, so no honest "link sent" claim can be made.
-    expect(result).toEqual({ delivered: false, viaDeepLink: false, viaBotApi: false });
+    expect(result).toEqual({ delivered: false, viaDeepLink: false, viaBotApi: false, dispatch: 'started' });
     const fallback = sentMessages.find((m) => m.chatId === INVITER_ID);
     expect(fallback).toBeDefined();
     expect(fallback!.text).not.toContain('t.me');
@@ -517,13 +518,41 @@ describe('deliverInvitation', () => {
       sendMessage: async () => blocked403(),
     });
     const result = await deliverInvitation(baseParams({ invitationId: invId, deps: makeDeps(sender) }));
-    expect(result).toEqual({ delivered: false, viaDeepLink: false, viaBotApi: false });
+    expect(result).toEqual({ delivered: false, viaDeepLink: false, viaBotApi: false, dispatch: 'started' });
   });
 
   test('sendInvitation capability missing → not delivered, no deep link', async () => {
     const invId = createInvitation();
     const result = await deliverInvitation(baseParams({ invitationId: invId, deps: makeDeps(SENDER_BASE) }));
-    expect(result).toEqual({ delivered: false, viaDeepLink: false, viaBotApi: false });
+    expect(result).toEqual({ delivered: false, viaDeepLink: false, viaBotApi: false, dispatch: 'not_started' });
+  });
+
+  test('setup failure or pre-dispatch cancellation never claims an attempted send', async () => {
+    const invitationId = createInvitation();
+    let sends = 0;
+    const sender = makeSender({
+      sendInvitation: async () => {
+        sends++;
+        return { message_id: 6 };
+      },
+    });
+    const controller = new AbortController();
+    controller.abort(new DOMException('synthetic ended request', 'AbortError'));
+    const cancelled = await deliverInvitation({
+      ...baseParams({ invitationId, deps: makeDeps(sender) }),
+      signal: controller.signal,
+    });
+    expect(cancelled).toMatchObject({ delivered: false, viaDeepLink: false, dispatch: 'not_started' });
+    const lookup = spyOn(userRepo, 'findByTelegramId').mockImplementation(() => {
+      throw new Error('synthetic formatter prerequisite failure');
+    });
+    try {
+      const setupFailure = await deliverInvitation(baseParams({ invitationId, deps: makeDeps(sender) }));
+      expect(setupFailure).toMatchObject({ delivered: false, viaDeepLink: false, dispatch: 'not_started' });
+      expect(sends).toBe(0);
+    } finally {
+      lookup.mockRestore();
+    }
   });
 
   test('the personal card sent to a Russian invitee has all four RSVP buttons in Russian (#727)', async () => {
@@ -549,7 +578,7 @@ describe('deliverInvitation', () => {
         baseParams({ invitationId: invId, deps: makeDeps(createTelegramSender(bot)), lang: 'ru' }),
       );
 
-      expect(result).toEqual({ delivered: true, viaDeepLink: false, viaBotApi: true });
+      expect(result).toEqual({ delivered: true, viaDeepLink: false, viaBotApi: true, dispatch: 'started' });
       expect(
         requests.map((request) => ({ to: request.chat_id, keyboard: request.reply_markup?.inline_keyboard })),
       ).toEqual([

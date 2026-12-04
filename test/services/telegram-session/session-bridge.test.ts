@@ -1,4 +1,6 @@
 import { describe, expect, test } from 'bun:test';
+import { stat, symlink, unlink } from 'node:fs/promises';
+import { dirname } from 'node:path';
 import { SessionBridge } from '../../../src/services/telegram-session/session-bridge.ts';
 
 describe('SessionBridge.parseResult', () => {
@@ -130,16 +132,26 @@ describe('SessionBridge.phoneHash', () => {
 });
 
 describe('SessionBridge.reserveEmptySessionPath', () => {
-  test('returns a path with userId and .session suffix', () => {
+  test('reserves an owner-only directory before Python creates its database or sidecars', async () => {
     const path = SessionBridge.reserveEmptySessionPath(42);
-    expect(path).toStartWith('/tmp/tgsess_42_');
-    expect(path).toEndWith('.session');
+    try {
+      expect(path).toMatch(/^\/tmp\/tgsess_42_[a-f0-9]{32}\/session\.session$/);
+      expect((await stat(dirname(path))).mode & 0o777).toBe(0o700);
+      expect(await Bun.file(path).exists()).toBe(false);
+    } finally {
+      await SessionBridge.cleanupTempFile(path);
+    }
   });
 
-  test('two calls produce different paths', () => {
+  test('two calls own different directories', async () => {
     const a = SessionBridge.reserveEmptySessionPath(1);
     const b = SessionBridge.reserveEmptySessionPath(1);
-    expect(a).not.toBe(b);
+    try {
+      expect(dirname(a)).not.toBe(dirname(b));
+    } finally {
+      await SessionBridge.cleanupTempFile(a);
+      await SessionBridge.cleanupTempFile(b);
+    }
   });
 });
 
@@ -161,7 +173,6 @@ describe('SessionBridge.createTempSessionFile', () => {
   test('file has 0o600 permissions', async () => {
     const path = await SessionBridge.createTempSessionFile(100, Buffer.from('x'));
     try {
-      const { stat } = await import('node:fs/promises');
       const s = await stat(path);
       // 0o600 = owner read+write only
       expect(s.mode & 0o777).toBe(0o600);
@@ -177,6 +188,29 @@ describe('SessionBridge.cleanupTempFile', () => {
     await SessionBridge.cleanupTempFile(path);
     const exists = await Bun.file(path).exists();
     expect(exists).toBe(false);
+  });
+
+  test('removes known SQLite sidecars without following a sidecar symlink or deleting an unknown file', async () => {
+    const path = await SessionBridge.createTempSessionFile(102, Buffer.from('synthetic database'));
+    const other = await SessionBridge.createTempSessionFile(103, Buffer.from('unrelated synthetic database'));
+    const unknown = `${dirname(path)}/unrelated-evidence.txt`;
+    try {
+      await Bun.write(`${path}-journal`, 'synthetic journal');
+      await Bun.write(`${path}-wal`, 'synthetic wal');
+      await symlink(other, `${path}-shm`);
+      await Bun.write(unknown, 'keep this exact file');
+      await SessionBridge.cleanupTempFile(path);
+      for (const owned of [path, `${path}-journal`, `${path}-wal`, `${path}-shm`])
+        expect(await Bun.file(owned).exists()).toBe(false);
+      expect(await Bun.file(other).text()).toBe('unrelated synthetic database');
+      expect(await Bun.file(unknown).text()).toBe('keep this exact file');
+    } finally {
+      await unlink(unknown).catch(() => {});
+      await SessionBridge.cleanupTempFile(path);
+      await SessionBridge.cleanupTempFile(other);
+    }
+    await expect(stat(dirname(path))).rejects.toMatchObject({ code: 'ENOENT' });
+    await expect(stat(dirname(other))).rejects.toMatchObject({ code: 'ENOENT' });
   });
 
   test('does not throw on non-existent file', async () => {

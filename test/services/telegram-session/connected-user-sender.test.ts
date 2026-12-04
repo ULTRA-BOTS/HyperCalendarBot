@@ -1,5 +1,6 @@
+import type { Database } from 'bun:sqlite';
 import { afterEach, beforeEach, describe, expect, mock, test } from 'bun:test';
-import type { NotificationLogRepository } from '../../../src/database/repositories/notification-log.repository.ts';
+import { NotificationLogRepository } from '../../../src/database/repositories/notification-log.repository.ts';
 import type { TelegramSessionRepository } from '../../../src/database/repositories/telegram-session.repository.ts';
 import { encryptBlob } from '../../../src/services/crypto/session-crypto.ts';
 import {
@@ -8,6 +9,7 @@ import {
 } from '../../../src/services/telegram-session/connected-user-sender.ts';
 import type { BridgeResult } from '../../../src/services/telegram-session/session-bridge.ts';
 import { SessionBridge } from '../../../src/services/telegram-session/session-bridge.ts';
+import { createTestDb } from '../ai/agent-run-helpers.ts';
 
 // --- Mock factory helpers (centralized, as unknown as allowed per CLAUDE.md) ---
 
@@ -89,22 +91,48 @@ describe('createConnectedUserSender', () => {
     expect(SessionBridge.cleanupTempFile).toHaveBeenCalledWith('/tmp/tgsess_test.session');
   });
 
-  test('logs to notification_log on success when meta provided', async () => {
+  // The production shape (#991): the invitee has never started the bot, so only the inviter
+  // (the session owner) has a users row, and notification_log.user_id references users.
+  function makeNotificationLogWithOnlyInviter(inviterId: number): { db: Database; repo: NotificationLogRepository } {
+    const db = createTestDb();
+    db.run('INSERT INTO users (telegram_id) VALUES (?)', [inviterId]);
+    return { db, repo: new NotificationLogRepository(db) };
+  }
+
+  // Own inviter ids: the per-inviter send limit is module state shared by every test in this file.
+  test('a send to someone who never started the bot is delivered and counted for the inviter', async () => {
+    const sessionRepo = makeMockSessionRepo({ encrypted_session: ENCRYPTED_SESSION });
+    const { db, repo } = makeNotificationLogWithOnlyInviter(99_101);
+    try {
+      SessionBridge.sendAsUser = mock(async (): Promise<BridgeResult> => ({ success: true, data: { status: 'ok' } }));
+
+      const sender = createConnectedUserSender({ sessionRepo, masterKey: MASTER_KEY, notifLogRepo: repo });
+      const delivered = await sender(99_101, 200, 'invitation text', 'bob', { invitationId: 42 });
+
+      expect(delivered).toBe(true);
+      expect(repo.getDeliveryStats(99_101).total).toBe(1);
+      expect(db.query('SELECT user_id, reference_key, status FROM notification_log').all()).toEqual([
+        { user_id: 99_101, reference_key: 'invitation_42_200_mtproto_user', status: 'sent' },
+      ]);
+    } finally {
+      db.close();
+    }
+  });
+
+  test('a send-log write that fails after the message went out still reports it delivered', async () => {
     const sessionRepo = makeMockSessionRepo({ encrypted_session: ENCRYPTED_SESSION });
     const notifLogRepo = makeMockNotifLogRepo();
-    const bridgeResult: BridgeResult = { success: true, data: { status: 'ok' as const } };
-    SessionBridge.sendAsUser = mock(async () => bridgeResult);
+    notifLogRepo.insert.mockImplementation(() => {
+      throw new Error('database is locked');
+    });
+    SessionBridge.sendAsUser = mock(async (): Promise<BridgeResult> => ({ success: true, data: { status: 'ok' } }));
 
     const sender = createConnectedUserSender({ sessionRepo, masterKey: MASTER_KEY, notifLogRepo });
-    await sender(100, 200, 'invitation text', 'bob', { invitationId: 42 });
+    const delivered = await sender(99_102, 200, 'invitation text', 'bob', { invitationId: 42 });
 
-    expect(notifLogRepo.insert).toHaveBeenCalledWith({
-      user_id: 200,
-      type: 'invitation_sent',
-      reference_key: 'invitation_42_200_mtproto_user',
-      channel: 'mtproto_user',
-      payload: 'invitation text',
-    });
+    // false would send the inviter a forward link for an invitation the invitee already has.
+    expect(delivered).toBe(true);
+    expect(notifLogRepo.insert).toHaveBeenCalledTimes(1);
   });
 
   test('does not log to notification_log when no meta', async () => {

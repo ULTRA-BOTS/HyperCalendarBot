@@ -225,7 +225,7 @@ describe('retry store', () => {
     beforeEach(() => {
       ctx = createAgentRunFixture().ctx;
     });
-    const clean = { responseUnverified: false, mayHaveMutated: false };
+    const clean = { responseUnverified: false, mayHaveMutated: false, chatInteractionAcknowledged: false };
 
     test('an ordinary failure may be retried', () => {
       expect(mayStoreRetry(ctx, new Error('boom'), clean)).toBe(true);
@@ -233,6 +233,12 @@ describe('retry store', () => {
 
     test('a write that may have landed is never replayed', () => {
       expect(mayStoreRetry(ctx, new Error('boom'), { ...clean, mayHaveMutated: true })).toBe(false);
+    });
+
+    test('an acknowledged chat handoff is never replayed after a later failure', () => {
+      expect(
+        mayStoreRetry(ctx, new Error('history unavailable'), { ...clean, chatInteractionAcknowledged: true }),
+      ).toBe(false);
     });
 
     test('explanation repair does not replay the original request', () => {
@@ -312,6 +318,7 @@ describe('evidence guard plan', () => {
       toolEvidence: [],
       seenToolCallKeys: new Set(),
       writeOutcomes,
+      chatInteractionAcknowledged: false,
     };
   }
 

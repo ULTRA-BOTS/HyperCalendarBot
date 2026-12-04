@@ -1,6 +1,7 @@
 import { createHash, randomBytes } from 'node:crypto';
-import { constants as fsConstants } from 'node:fs';
-import { open, unlink } from 'node:fs/promises';
+import { constants as fsConstants, mkdirSync } from 'node:fs';
+import { open, rmdir, unlink } from 'node:fs/promises';
+import { dirname } from 'node:path';
 import { z } from 'zod';
 import { logger } from '../../utils/logger.ts';
 import { reportTimeout } from '../incident/timeout-reporter.ts';
@@ -52,6 +53,20 @@ const AuthorizationSchema = z.object({
 });
 
 const GetAuthorizationsSchema = z.object({ authorizations: z.array(AuthorizationSchema) });
+const ResolveUsernameSchema = z.object({
+  profile: z
+    .object({
+      id: z.number().int().positive().safe(),
+      firstName: z.string().optional(),
+      username: z.string().optional(),
+      resolvedUsername: z
+        .string()
+        .regex(/^[A-Za-z0-9_]{1,64}$/)
+        .optional(),
+      activeUsernames: z.array(z.string().regex(/^[A-Za-z0-9_]{1,64}$/)).optional(),
+    })
+    .nullable(),
+});
 
 const SuccessSchema = z.union([
   SendCodeSchema,
@@ -60,6 +75,7 @@ const SuccessSchema = z.union([
   SendAsUserSchema,
   LogOutSchema,
   GetAuthorizationsSchema,
+  ResolveUsernameSchema,
 ]);
 
 export type BridgeSuccessData = z.infer<typeof SuccessSchema>;
@@ -97,11 +113,14 @@ export type BridgeResult = BridgeSuccess | BridgeError;
 
 // --- Internal spawn helper ---
 
-async function spawnBridge(args: string[], stdinData?: Buffer): Promise<BridgeResult> {
+async function spawnBridge(args: string[], stdinData?: Buffer, signal?: AbortSignal): Promise<BridgeResult> {
+  signal?.throwIfAborted();
   const proc = Bun.spawn([PYTHON_PATH, ...args], {
     stdout: 'pipe',
     stderr: 'pipe',
     stdin: stdinData ?? undefined,
+    // Only read-only username lookup supplies a signal; active sends keep their acknowledgement semantics.
+    ...(signal ? { signal, killSignal: 'SIGKILL' } : {}),
   });
 
   const startedAt = performance.now();
@@ -114,15 +133,18 @@ async function spawnBridge(args: string[], stdinData?: Buffer): Promise<BridgeRe
     });
     proc.kill();
   }, SPAWN_TIMEOUT_MS);
+  const completion = [new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited] as const;
   try {
-    const [stdout, stderr, exitCode] = await Promise.all([
-      new Response(proc.stdout).text(),
-      new Response(proc.stderr).text(),
-      proc.exited,
-    ]);
+    const [stdout, stderr, exitCode] = await Promise.all(completion);
+    signal?.throwIfAborted();
     return parseResult(stdout, stderr, exitCode);
+  } catch (error) {
+    signal?.throwIfAborted();
+    throw error;
   } finally {
     clearTimeout(timeout);
+    // A cancelled read must reap its child and settle both pipes before the owner queue can advance.
+    if (signal?.aborted) await Promise.allSettled(completion);
   }
 }
 
@@ -209,33 +231,31 @@ function phoneHash(phone: string): string {
   return createHash('sha256').update(phone).digest('hex');
 }
 
-/**
- * Create a temp session file with strict permissions (0o600).
- * O_CREAT|O_EXCL: fail if path exists (collision/preemptive attack).
- * O_NOFOLLOW: refuse to follow symlinks (symlink-race protection).
- * O_WRONLY: write-only (no read-back through this fd).
- */
-async function createTempSessionFile(userId: number, contents: Buffer): Promise<string> {
-  const rand = randomBytes(8).toString('hex');
-  const path = `/tmp/tgsess_${userId}_${rand}.session`;
-  const flags = fsConstants.O_CREAT | fsConstants.O_EXCL | fsConstants.O_WRONLY | fsConstants.O_NOFOLLOW;
-  const fh = await open(path, flags, 0o600);
-  try {
-    await fh.writeFile(contents);
-  } finally {
-    await fh.close();
-  }
-  return path;
-}
-
-/**
- * Generate a random temp session path without creating the file.
- * 16 random bytes (128-bit) make brute-force path prediction infeasible.
- * The file is created by the Python Pyrogram process; we only generate the path.
- */
+/** Keep the database and every SQLite sidecar behind an owner-only directory. */
 function reserveEmptySessionPath(userId: number): string {
   const rand = randomBytes(16).toString('hex');
-  return `/tmp/tgsess_${userId}_${rand}.session`;
+  const directory = `/tmp/tgsess_${userId}_${rand}`;
+  // Exclusive mkdir fails on an existing path; it never adopts another operation's directory.
+  mkdirSync(directory, { mode: 0o700 });
+  return `${directory}/session.session`;
+}
+
+/** Copy encrypted-at-rest session contents into a private directory with an exclusive 0600 file. */
+async function createTempSessionFile(userId: number, contents: Buffer): Promise<string> {
+  const path = reserveEmptySessionPath(userId);
+  const flags = fsConstants.O_CREAT | fsConstants.O_EXCL | fsConstants.O_WRONLY | fsConstants.O_NOFOLLOW;
+  try {
+    const fh = await open(path, flags, 0o600);
+    try {
+      await fh.writeFile(contents);
+    } finally {
+      await fh.close();
+    }
+    return path;
+  } catch (error) {
+    await cleanupTempFile(path);
+    throw error;
+  }
 }
 
 /** Submit 2FA password (piped via stdin to avoid ps aux leak). */
@@ -251,6 +271,29 @@ async function logOut(sessionPath: string): Promise<BridgeResult> {
 /** List active Telegram sessions/authorizations. */
 async function getAuthorizations(sessionPath: string): Promise<BridgeResult> {
   return spawnBridge([CONNECT_SCRIPT, 'get_authorizations', '--session_path', sessionPath]);
+}
+
+/** Resolve one public username with the requester's own session, checking its Telegram identity. */
+async function resolveUsernameAsUser(
+  sessionPath: string,
+  userId: number,
+  username: string,
+  signal?: AbortSignal,
+): Promise<BridgeResult> {
+  return spawnBridge(
+    [
+      CONNECT_SCRIPT,
+      'resolve_username',
+      '--session_path',
+      sessionPath,
+      '--user_id',
+      userId.toString(),
+      '--username',
+      username,
+    ],
+    undefined,
+    signal,
+  );
 }
 
 /** Send a message as the connected user. */
@@ -483,13 +526,33 @@ async function spawnSendAndSign(
   return { success: true, data: { phone_code_hash: phoneCodeHash }, handle };
 }
 
-/** Remove a temp session file. Does not throw if already gone. */
-async function cleanupTempFile(sessionPath: string): Promise<void> {
+async function removeOwnedSessionArtifact(
+  path: string,
+  remove: (path: string) => Promise<void>,
+  message: string,
+): Promise<void> {
   try {
-    await unlink(sessionPath);
-  } catch (err) {
-    // File may have already been cleaned up or never created
-    bridgeLogger.debug({ err, sessionPath }, 'Temp session file cleanup: file did not exist');
+    await remove(path);
+  } catch (error) {
+    const code = error instanceof Error && 'code' in error ? error.code : undefined;
+    if (code !== 'ENOENT') bridgeLogger.warn({ code }, message);
+  }
+}
+
+/** Remove this operation's database and known SQLite sidecars; never recursively remove a directory. */
+async function cleanupTempFile(sessionPath: string): Promise<void> {
+  const privateDirectory = /^\/tmp\/tgsess_\d+_[a-f0-9]{32}\/session\.session$/.test(sessionPath)
+    ? dirname(sessionPath)
+    : undefined;
+  const paths = privateDirectory
+    ? [sessionPath, `${sessionPath}-journal`, `${sessionPath}-wal`, `${sessionPath}-shm`]
+    : [sessionPath];
+  for (const path of paths) {
+    // Unlink removes a sidecar symlink itself; it does not follow it to another file.
+    await removeOwnedSessionArtifact(path, unlink, 'Could not remove an owned temporary session artifact');
+  }
+  if (privateDirectory) {
+    await removeOwnedSessionArtifact(privateDirectory, rmdir, 'Could not remove the owned temporary session directory');
   }
 }
 
@@ -504,6 +567,7 @@ export const SessionBridge = {
   checkPassword,
   logOut,
   getAuthorizations,
+  resolveUsernameAsUser,
   sendAsUser,
   cleanupTempFile,
 };

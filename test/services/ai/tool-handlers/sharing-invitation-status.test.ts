@@ -1,5 +1,5 @@
 // sharing tool handlers: resend_invitation and get_invitation_status.
-import { beforeEach, describe, expect, test } from 'bun:test';
+import { beforeEach, describe, expect, mock, test } from 'bun:test';
 import { GroupChatRepository } from '../../../../src/database/repositories/group-chat.repository.ts';
 import { GroupMemberRepository } from '../../../../src/database/repositories/group-member.repository.ts';
 import { ParticipantRepository } from '../../../../src/database/repositories/participant.repository.ts';
@@ -148,7 +148,36 @@ describe('sharing tool handlers', () => {
       expect(sentToInviter).toHaveLength(0);
     });
 
-    test('sender without sendInvitation capability → succeeds but reports delivery failed (consistent guard)', async () => {
+    test('cancellation during resend username verification is a known not-applied result', async () => {
+      const event = eventService.createEvent({
+        user_id: USER_ID,
+        title: 'Cancelled resend lookup',
+        start_at: futureStartAt(),
+        timezone: 'UTC',
+      });
+      const invitation = invitationRepo.create({ event_id: event.id, inviter_id: USER_ID, invitee_id: OTHER_USER_ID });
+      const controller = new AbortController();
+      const send = mock(async () => ({ message_id: 9 }));
+      const ctx = makeCtx({
+        messageText: 'Remind @synthetic_recipient about the invitation.',
+        requestSignal: controller.signal,
+        resolveUsername: async () => {
+          controller.abort(new DOMException('synthetic cancellation', 'AbortError'));
+          return { id: OTHER_USER_ID, username: 'synthetic_recipient' };
+        },
+        sender: { sendMessage: async () => ({ message_id: 8 }), editMessageText: async () => {}, sendInvitation: send },
+      });
+      const result = await handleResendInvitation(ctx, {
+        invitation_id: invitation.id,
+        invitee_username: 'synthetic_recipient',
+      });
+      expect(result).toMatchObject({ success: false, mutationState: 'not_applied' });
+      expect(result.error).toContain('delivery did not start');
+      expect(send).not.toHaveBeenCalled();
+      expect(invitationRepo.findById(invitation.id)?.status).toBe('pending');
+    });
+
+    test('sender without sendInvitation capability → known not-applied, never an uncertain send', async () => {
       const event = eventService.createEvent({
         user_id: USER_ID,
         title: 'No Capability Resend',
@@ -156,8 +185,7 @@ describe('sharing tool handlers', () => {
         timezone: 'UTC',
       });
       const inv = invitationRepo.create({ event_id: event.id, inviter_id: USER_ID, invitee_id: OTHER_USER_ID });
-      // A sender object is present but lacks sendInvitation — deliverInvitation tolerates this and
-      // reports non-delivery, mirroring handleSendInvitation's `if (ctx.sender)` guard.
+      // The existing invitation remains, but this invocation starts no transport.
       const ctx = makeCtx({
         sender: {
           sendMessage: async () => ({ message_id: 1 }),
@@ -165,8 +193,10 @@ describe('sharing tool handlers', () => {
         },
       });
       const result = await handleResendInvitation(ctx, { invitation_id: inv.id });
-      expect(result.success).toBe(true);
-      expect(result.agentHint).toContain('failed');
+      expect(result).toMatchObject({ success: false, mutationState: 'not_applied' });
+      expect(result.error).toContain('delivery did not start');
+      expect(result.effect).toBeUndefined();
+      expect(invitationRepo.findById(inv.id)?.status).toBe('pending');
     });
   });
 
