@@ -7,10 +7,12 @@ import { GoogleSyncRepository } from '../../../src/database/repositories/google-
 import { ParticipantGoogleSyncRepository } from '../../../src/database/repositories/participant-google-sync.repository.ts';
 import { runMigrations } from '../../../src/database/schema.ts';
 import { SyncService } from '../../../src/services/google/sync-service.ts';
+import { GooglePushAckReceiptCodec } from '../../helpers/google-push-receipts.ts';
+import { makeGoogleApi } from '../../helpers/google-sync-mocks.ts';
 
 function createMockApi() {
   return {
-    listEvents: mock(() => Promise.resolve({ events: [], nextSyncToken: 'tok' })),
+    listEvents: mock(() => Promise.resolve({ events: [], nextPageToken: null, nextSyncToken: 'tok' })),
     insertEvent: mock(() => Promise.resolve({ id: 'g-participant-1', etag: '"etag-p1"' })),
     updateEvent: mock((_calId: string, eventId: string) => Promise.resolve({ id: eventId, etag: '"etag-upd"' })),
     deleteEvent: mock(() => Promise.resolve()),
@@ -48,7 +50,14 @@ describe('SyncService.pushParticipantEvent', () => {
 
   test('create pushes event to participant Google Calendar', async () => {
     const api = createMockApi();
-    await service.pushParticipantEvent(api as never, 2, 1, 'create', participantSyncRepo);
+    await service.pushParticipantEvent(
+      makeGoogleApi(api),
+      2,
+      1,
+      'create',
+      { connectionGeneration: 0 },
+      participantSyncRepo,
+    );
 
     expect(api.insertEvent).toHaveBeenCalledTimes(1);
     const [calId, gEvent] = api.insertEvent.mock.calls[0] as unknown as [string, { summary: string }];
@@ -68,7 +77,14 @@ describe('SyncService.pushParticipantEvent', () => {
       sync_status: 'synced',
     });
     const api = createMockApi();
-    await service.pushParticipantEvent(api as never, 2, 1, 'create', participantSyncRepo);
+    await service.pushParticipantEvent(
+      makeGoogleApi(api),
+      2,
+      1,
+      'create',
+      { connectionGeneration: 0 },
+      participantSyncRepo,
+    );
 
     expect(api.updateEvent).toHaveBeenCalledTimes(1);
     expect(api.insertEvent).not.toHaveBeenCalled();
@@ -84,7 +100,14 @@ describe('SyncService.pushParticipantEvent', () => {
       sync_status: 'synced',
     });
     const api = createMockApi();
-    await service.pushParticipantEvent(api as never, 2, 1, 'update', participantSyncRepo);
+    await service.pushParticipantEvent(
+      makeGoogleApi(api),
+      2,
+      1,
+      'update',
+      { connectionGeneration: 0 },
+      participantSyncRepo,
+    );
 
     expect(api.updateEvent).toHaveBeenCalledTimes(1);
     const record = participantSyncRepo.getByUserAndEvent(2, 1);
@@ -94,7 +117,14 @@ describe('SyncService.pushParticipantEvent', () => {
 
   test('update without existing sync record creates new Google event', async () => {
     const api = createMockApi();
-    await service.pushParticipantEvent(api as never, 2, 1, 'update', participantSyncRepo);
+    await service.pushParticipantEvent(
+      makeGoogleApi(api),
+      2,
+      1,
+      'update',
+      { connectionGeneration: 0 },
+      participantSyncRepo,
+    );
 
     expect(api.insertEvent).toHaveBeenCalledTimes(1);
     const record = participantSyncRepo.getByUserAndEvent(2, 1);
@@ -109,40 +139,77 @@ describe('SyncService.pushParticipantEvent', () => {
       sync_status: 'synced',
     });
     const api = createMockApi();
-    await service.pushParticipantEvent(api as never, 2, 1, 'delete', participantSyncRepo);
+    await service.pushParticipantEvent(
+      makeGoogleApi(api),
+      2,
+      1,
+      'delete',
+      { connectionGeneration: 0 },
+      participantSyncRepo,
+    );
 
     expect(api.deleteEvent).toHaveBeenCalledWith('primary', 'g-to-delete');
     expect(participantSyncRepo.getByUserAndEvent(2, 1)).toBeNull();
   });
 
-  test('delete without sync record is a no-op', async () => {
+  test('delete without an external ID retains an unresolved receipt without a Google write', async () => {
     const api = createMockApi();
-    await service.pushParticipantEvent(api as never, 2, 1, 'delete', participantSyncRepo);
-
+    const outcome = await service.pushParticipantEvent(
+      makeGoogleApi(api),
+      2,
+      1,
+      'delete',
+      { connectionGeneration: 0 },
+      participantSyncRepo,
+    );
+    expect(outcome).toBe('retained_for_reconciliation');
     expect(api.deleteEvent).not.toHaveBeenCalled();
+    expect(GooglePushAckReceiptCodec.parse(syncRepo.getRecentLogs(2, 1)[0]!.details!)).toMatchObject({
+      kind: 'google_push_ack',
+      outcome: 'external_id_unknown',
+      requiresReconciliation: true,
+      connectionGeneration: 0,
+    });
   });
 
-  test('delete handles 404 from Google gracefully', async () => {
+  test.each([404, 410])('delete distinguishes access-unknown 404 from already-deleted 410 (%s)', async (code) => {
     participantSyncRepo.upsert(2, 1, {
       google_event_id: 'g-gone',
-      google_calendar_id: 'primary',
+      google_calendar_id: 'shared-calendar',
       sync_status: 'synced',
     });
     const api = createMockApi();
-    api.deleteEvent.mockImplementation(() => {
-      const err = new Error('Not Found') as Error & { code: number };
-      err.code = 404;
-      return Promise.reject(err);
-    });
-    await service.pushParticipantEvent(api as never, 2, 1, 'delete', participantSyncRepo);
-
-    // Record should still be cleaned up
-    expect(participantSyncRepo.getByUserAndEvent(2, 1)).toBeNull();
+    const error = Object.assign(new Error('Synthetic delete response'), { code });
+    api.deleteEvent.mockImplementation(() => Promise.reject(error));
+    const pending = service.pushParticipantEvent(
+      makeGoogleApi(api),
+      2,
+      1,
+      'delete',
+      { connectionGeneration: 0 },
+      participantSyncRepo,
+    );
+    if (code === 404) {
+      await expect(pending).rejects.toBe(error);
+      expect(participantSyncRepo.getByUserAndEvent(2, 1)?.google_event_id).toBe('g-gone');
+    } else {
+      expect(await pending).toBe('confirmed');
+      expect(participantSyncRepo.getByUserAndEvent(2, 1)).toBeNull();
+    }
   });
 
   test('create with non-existent event is a no-op', async () => {
     const api = createMockApi();
-    await service.pushParticipantEvent(api as never, 2, 999, 'create', participantSyncRepo);
+    await service.pushParticipantEvent(
+      makeGoogleApi(api),
+      2,
+      999,
+      'create',
+      {
+        connectionGeneration: 0,
+      },
+      participantSyncRepo,
+    );
 
     expect(api.insertEvent).not.toHaveBeenCalled();
   });
@@ -152,7 +219,14 @@ describe('SyncService.pushParticipantEvent', () => {
     // Need sync state to create logs
     syncRepo.upsertSyncState(2, 'calendar');
 
-    await service.pushParticipantEvent(api as never, 2, 1, 'create', participantSyncRepo);
+    await service.pushParticipantEvent(
+      makeGoogleApi(api),
+      2,
+      1,
+      'create',
+      { connectionGeneration: 0 },
+      participantSyncRepo,
+    );
 
     const logs = syncRepo.getRecentLogs(2, 10);
     expect(logs.length).toBeGreaterThanOrEqual(1);

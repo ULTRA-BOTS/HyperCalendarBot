@@ -94,6 +94,25 @@ export class ParticipantGoogleSyncRepository {
     this.db.prepare('DELETE FROM participant_google_sync WHERE user_id = ? AND event_id = ?').run(userId, eventId);
   }
 
+  /** Cleanup after an awaited effect must not erase a replacement account's mapping. */
+  deleteIfCurrent(copy: ParticipantGoogleSync, connectionGeneration: number): boolean {
+    return (
+      this.db
+        .prepare(`DELETE FROM participant_google_sync
+      WHERE id = ? AND user_id = ? AND event_id = ? AND google_event_id IS ? AND google_calendar_id = ?
+        AND EXISTS (SELECT 1 FROM users WHERE telegram_id = ? AND google_connection_generation = ?)`)
+        .run(
+          copy.id,
+          copy.user_id,
+          copy.event_id,
+          copy.google_event_id,
+          copy.google_calendar_id,
+          copy.user_id,
+          connectionGeneration,
+        ).changes > 0
+    );
+  }
+
   deleteByEvent(eventId: number): void {
     this.db.prepare('DELETE FROM participant_google_sync WHERE event_id = ?').run(eventId);
   }

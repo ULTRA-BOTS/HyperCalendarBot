@@ -1209,4 +1209,43 @@ export const migrations: Migration[] = [
       db.exec('ALTER TABLE ai_usage_events ADD COLUMN credential_id TEXT');
     },
   },
+  {
+    name: '072_google_push_revisions',
+    up(db) {
+      // Separate from sync_version, which is the Google copy marker used by pull policy.
+      // Triggered revisions cover repository and older/raw SQL writers without treating acknowledgements as edits.
+      db.exec('ALTER TABLE events ADD COLUMN google_push_revision INTEGER NOT NULL DEFAULT 0');
+      db.exec('ALTER TABLE events ADD COLUMN google_binding_generation INTEGER NOT NULL DEFAULT 0');
+      db.exec('ALTER TABLE users ADD COLUMN google_connection_generation INTEGER NOT NULL DEFAULT 0');
+      db.exec(`
+        CREATE TRIGGER events_google_push_revision
+        AFTER UPDATE OF user_id, owner_type, group_id, title, description, start_at, end_at,
+          all_day, timezone, location, resolved_address, venue_name, location_verified,
+          recurrence_rule, recurrence_end_at, parent_event_id, original_start_at,
+          reminder_overrides, sync_version, is_deleted, is_cancelled ON events
+        WHEN OLD.user_id IS NOT NEW.user_id OR OLD.owner_type IS NOT NEW.owner_type
+          OR OLD.group_id IS NOT NEW.group_id OR OLD.title IS NOT NEW.title
+          OR OLD.description IS NOT NEW.description OR OLD.start_at IS NOT NEW.start_at
+          OR OLD.end_at IS NOT NEW.end_at OR OLD.all_day IS NOT NEW.all_day
+          OR OLD.timezone IS NOT NEW.timezone OR OLD.location IS NOT NEW.location
+          OR OLD.resolved_address IS NOT NEW.resolved_address OR OLD.venue_name IS NOT NEW.venue_name
+          OR OLD.location_verified IS NOT NEW.location_verified
+          OR OLD.recurrence_rule IS NOT NEW.recurrence_rule OR OLD.recurrence_end_at IS NOT NEW.recurrence_end_at
+          OR OLD.parent_event_id IS NOT NEW.parent_event_id OR OLD.original_start_at IS NOT NEW.original_start_at
+          OR OLD.reminder_overrides IS NOT NEW.reminder_overrides OR OLD.sync_version IS NOT NEW.sync_version
+          OR OLD.is_deleted IS NOT NEW.is_deleted OR OLD.is_cancelled IS NOT NEW.is_cancelled
+        BEGIN
+          UPDATE events SET google_push_revision = OLD.google_push_revision + 1 WHERE id = NEW.id;
+        END;
+
+        CREATE TRIGGER events_google_binding_generation
+        AFTER UPDATE OF user_id, google_calendar_id, google_event_id ON events
+        WHEN OLD.user_id IS NOT NEW.user_id OR OLD.google_calendar_id IS NOT NEW.google_calendar_id
+          OR OLD.google_event_id IS NOT NEW.google_event_id
+        BEGIN
+          UPDATE events SET google_binding_generation = OLD.google_binding_generation + 1 WHERE id = NEW.id;
+        END;
+      `);
+    },
+  },
 ];

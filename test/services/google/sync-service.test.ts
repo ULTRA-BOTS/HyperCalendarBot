@@ -387,7 +387,9 @@ describe('SyncService — resolved place round trip', () => {
     const eventId = createVerifiedEvent();
     const google = makeInMemoryGoogleCalendar();
 
-    await service.pushParticipantEvent(google.api, PARTICIPANT, eventId, 'create');
+    await service.pushParticipantEvent(google.api, PARTICIPANT, eventId, 'create', {
+      connectionGeneration: 0,
+    });
     expect([...google.stored.values()].map((e) => e.location)).toEqual([PLACE]);
 
     await service.incrementalPull(google.api, PARTICIPANT, 'primary');

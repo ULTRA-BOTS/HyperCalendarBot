@@ -1,13 +1,17 @@
-import { describe, expect, mock, test } from 'bun:test';
+import { Database } from 'bun:sqlite';
+import { afterEach, describe, expect, mock, test } from 'bun:test';
 import { Job, type JobsOptions } from 'bullmq';
 import { z } from 'zod';
 import type { EnvConfig } from '../../../src/config/env.ts';
+import { migrations } from '../../../src/database/migrations.ts';
 import type { EventRepository } from '../../../src/database/repositories/event.repository.ts';
+import type { GoogleSyncRepository } from '../../../src/database/repositories/google-sync.repository.ts';
+import { runMigrations } from '../../../src/database/schema.ts';
 import { jsonCodec } from '../../../src/utils/json-codec.ts';
 import { makeJobQueue } from '../../helpers/google-sync-mocks.ts';
-
 import { mockBullmq } from '../../helpers/mock-bullmq.ts';
 import { flushPromises } from '../../helpers/mock-context.ts';
+import { partialOf } from '../ai/partial-stubs.ts';
 
 // ─── BullMQ mock setup (must come before dynamic import) ──────────────────────
 
@@ -117,9 +121,19 @@ function makeEventRepo(partial: Partial<EventRepository>): EventRepository {
   return partial as unknown as EventRepository;
 }
 const fakeEventRepo = makeEventRepo({ findById: () => null, findByIdUnfiltered: () => null });
-const fakeSyncRepo = {
-  markRevoked: mock(() => {}),
-} as never;
+function makeSyncRepo(overrides: Partial<GoogleSyncRepository>): GoogleSyncRepository {
+  return partialOf<GoogleSyncRepository>('syncRepo', {
+    getConnectionGeneration: () => 0,
+    markRevoked: mock(() => true),
+    findPushReconciliation: () => null,
+    logSync: () => {},
+    ...overrides,
+  });
+}
+const fakeSyncRepo = makeSyncRepo({
+  markRevoked: mock(() => true),
+  getConnectionGeneration: () => 0,
+});
 
 type FakeCalendarRepo = {
   getEnabledCalendars: ReturnType<typeof mock>;
@@ -140,9 +154,20 @@ const fakeCalendarRepo: FakeCalendarRepo = {
 
 const fakeSendMessage = mock(async () => {});
 
+const queueDatabases: Database[] = [];
+afterEach(() => {
+  for (const db of queueDatabases.splice(0)) db.close();
+});
+function queueDatabase(): Database {
+  const db = new Database(':memory:');
+  runMigrations(db, migrations);
+  queueDatabases.push(db);
+  return db;
+}
+
 function makeDeps(overrides: Record<string, unknown> = {}) {
   return {
-    db: {} as never,
+    db: queueDatabase(),
     config: fakeConfig,
     redisUrl: 'redis://localhost:6379',
     oauthService: fakeOauthService as never,
@@ -434,7 +459,7 @@ describe('google-sync job processor — job types', () => {
         data: { type: 'push-event', userId: 1, eventId: 5 },
         attemptsMade: 0,
       }),
-    ).rejects.toThrow('eventId and action required');
+    ).rejects.toThrow('Invalid Google push payload');
   });
 
   test('push-event calls syncService.pushEvent', async () => {
@@ -460,7 +485,15 @@ describe('google-sync job processor — job types', () => {
     await capturedProcessor({
       id: 'j26d',
       name: 'push-event',
-      data: { type: 'push-event', userId: 1, eventId: 99, action: 'delete', googleEventId: 'goog-abc' },
+      data: {
+        type: 'push-event',
+        userId: 1,
+        eventId: 99,
+        action: 'delete',
+        googleEventId: 'goog-abc',
+        calendarId: 'primary',
+        connectionGeneration: 0,
+      },
       attemptsMade: 0,
     });
     expect(mockPushEvent).not.toHaveBeenCalled();
@@ -601,6 +634,110 @@ describe('google-sync job processor — job types', () => {
 
 // ─── Failed handler ───────────────────────────────────────────────────────────
 
+describe('Google worker connection ownership', () => {
+  test.each([
+    false,
+    true,
+  ])('a real generation-less pull failure keeps its attempted account (%s)', async (reconnect) => {
+    let generation = 4;
+    const markRevoked = mock(() => true);
+    const sendMessage = mock(async () => {});
+    const failure = new Error('invalid_grant: Token has been expired');
+    const syncRepo = makeSyncRepo({ markRevoked, getConnectionGeneration: () => generation });
+    createGoogleSyncQueue(
+      makeDeps({
+        syncRepo,
+        sendMessage,
+        oauthService: {
+          getAuthClient: async () => {
+            throw failure;
+          },
+        },
+      }),
+    );
+    const job = {
+      id: 'real-pull-shape',
+      name: 'pull-sync',
+      data: { type: 'pull-sync', userId: 55 },
+      attemptsMade: 2,
+    };
+    await expect(capturedProcessor(job)).rejects.toBe(failure);
+    expect(job.data).not.toHaveProperty('connectionGeneration');
+    if (reconnect) generation++;
+    capturedFailedHandler(job, failure);
+    await flushPromises();
+    if (reconnect) {
+      expect(markRevoked).not.toHaveBeenCalled();
+      expect(sendMessage).not.toHaveBeenCalled();
+    } else {
+      expect(markRevoked).toHaveBeenCalledWith(55, 4);
+      expect(sendMessage).toHaveBeenCalledTimes(1);
+    }
+  });
+
+  test('an old queued operation cannot start through a replacement connection', async () => {
+    mockPushEvent.mockClear();
+    const auth = mock(async () => ({}));
+    const syncRepo = makeSyncRepo({ getConnectionGeneration: () => 2 });
+    createGoogleSyncQueue(makeDeps({ syncRepo, oauthService: { getAuthClient: auth } }));
+    await expect(
+      capturedProcessor({
+        id: 'old-account-job',
+        name: 'push-event',
+        attemptsMade: 0,
+        data: { type: 'push-event', userId: 1, eventId: 2, action: 'create', connectionGeneration: 1 },
+      }),
+    ).rejects.toMatchObject({ name: 'StaleGoogleConnectionError' });
+    expect(auth).not.toHaveBeenCalled();
+    expect(mockPushEvent).not.toHaveBeenCalled();
+  });
+
+  test('auth resolving after reconnect never hands its old client to the push service', async () => {
+    mockPushEvent.mockClear();
+    let generation = 1;
+    const syncRepo = makeSyncRepo({ getConnectionGeneration: () => generation });
+    createGoogleSyncQueue(
+      makeDeps({
+        syncRepo,
+        oauthService: {
+          getAuthClient: async () => {
+            generation = 2;
+            return {};
+          },
+        },
+      }),
+    );
+    await expect(
+      capturedProcessor({
+        id: 'auth-reconnect-job',
+        name: 'push-event',
+        attemptsMade: 0,
+        data: { type: 'push-event', userId: 1, eventId: 2, action: 'create', connectionGeneration: 1 },
+      }),
+    ).rejects.toMatchObject({ name: 'StaleGoogleConnectionError' });
+    expect(mockPushEvent).not.toHaveBeenCalled();
+  });
+
+  test('an old failed callback cannot revoke or notify about a replacement account', async () => {
+    const markRevoked = mock(() => true);
+    const sendMessage = mock(async () => {});
+    const syncRepo = makeSyncRepo({ markRevoked, getConnectionGeneration: () => 2 });
+    createGoogleSyncQueue(makeDeps({ syncRepo, sendMessage }));
+    capturedFailedHandler(
+      {
+        id: 'old-failure',
+        name: 'push-event',
+        attemptsMade: 5,
+        data: { type: 'push-event', userId: 1, eventId: 2, action: 'create', connectionGeneration: 1 },
+      },
+      new Error('invalid_grant'),
+    );
+    await flushPromises();
+    expect(markRevoked).not.toHaveBeenCalled();
+    expect(sendMessage).not.toHaveBeenCalled();
+  });
+});
+
 describe('google-sync failed handler', () => {
   test('does not throw when job is present', () => {
     createGoogleSyncQueue(makeDeps());
@@ -618,32 +755,47 @@ describe('google-sync failed handler', () => {
   });
 
   test('calls syncRepo.markRevoked on invalid_grant error', () => {
-    const markRevoked = mock(() => {});
-    const syncRepo = { markRevoked } as never;
+    const markRevoked = mock(() => true);
+    const syncRepo = makeSyncRepo({ markRevoked, getConnectionGeneration: () => 0 });
     createGoogleSyncQueue(makeDeps({ syncRepo }));
     capturedFailedHandler(
-      { id: 'j41', name: 'pull-sync', data: { type: 'pull-sync', userId: 55 }, attemptsMade: 2 },
+      {
+        id: 'j41',
+        name: 'pull-sync',
+        data: { type: 'pull-sync', userId: 55, connectionGeneration: 0 },
+        attemptsMade: 2,
+      },
       new Error('invalid_grant: Token has been expired'),
     );
-    expect(markRevoked).toHaveBeenCalledWith(55);
+    expect(markRevoked).toHaveBeenCalledWith(55, 0);
   });
 
   test('calls syncRepo.markRevoked on token revoked error', () => {
-    const markRevoked = mock(() => {});
-    const syncRepo = { markRevoked } as never;
+    const markRevoked = mock(() => true);
+    const syncRepo = makeSyncRepo({ markRevoked, getConnectionGeneration: () => 0 });
     createGoogleSyncQueue(makeDeps({ syncRepo }));
     capturedFailedHandler(
-      { id: 'j42', name: 'pull-sync', data: { type: 'pull-sync', userId: 66 }, attemptsMade: 2 },
+      {
+        id: 'j42',
+        name: 'pull-sync',
+        data: { type: 'pull-sync', userId: 66, connectionGeneration: 0 },
+        attemptsMade: 2,
+      },
       new Error('Token has been expired or revoked'),
     );
-    expect(markRevoked).toHaveBeenCalledWith(66);
+    expect(markRevoked).toHaveBeenCalledWith(66, 0);
   });
 
   test('calls sendMessage on invalid_grant error', async () => {
     const sendMessage = mock(async () => {});
     createGoogleSyncQueue(makeDeps({ sendMessage }));
     capturedFailedHandler(
-      { id: 'j43', name: 'pull-sync', data: { type: 'pull-sync', userId: 77 }, attemptsMade: 2 },
+      {
+        id: 'j43',
+        name: 'pull-sync',
+        data: { type: 'pull-sync', userId: 77, connectionGeneration: 0 },
+        attemptsMade: 2,
+      },
       new Error('invalid_grant'),
     );
     // sendMessage is fire-and-forget via .catch(() => {}), so we flush microtasks
@@ -733,8 +885,8 @@ describe('google-sync failed handler', () => {
 
   test('does not call markRevoked or re-queue on generic error', async () => {
     mockQueueAdd.mockClear();
-    const markRevoked = mock(() => {});
-    const syncRepo = { markRevoked } as never;
+    const markRevoked = mock(() => true);
+    const syncRepo = makeSyncRepo({ markRevoked, getConnectionGeneration: () => 0 });
     createGoogleSyncQueue(makeDeps({ syncRepo }));
     capturedFailedHandler(
       { id: 'j48', name: 'pull-sync', data: { type: 'pull-sync', userId: 1 }, attemptsMade: 1 },

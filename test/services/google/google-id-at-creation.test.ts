@@ -372,7 +372,7 @@ describe('the Google id of a copy the bot creates (#875)', () => {
     const link = () => participantSyncRepo.getByUserAndEvent(GUEST, eventId);
 
     test('the link and the receipt carry the id the insert returned', async () => {
-      await service.pushParticipantEvent(google.api, GUEST, eventId, 'create');
+      await service.pushParticipantEvent(google.api, GUEST, eventId, 'create', { connectionGeneration: 0 });
 
       const [copy] = google.liveCopiesOf(eventId);
       expect(link()?.google_event_id).toBe(copy!.id);
@@ -382,11 +382,13 @@ describe('the Google id of a copy the bot creates (#875)', () => {
 
     test('a lost answer is recovered by the retry without a second copy, and the receipt says it was adopted', async () => {
       google.failNextInsert('lose-answer');
-      await expect(service.pushParticipantEvent(google.api, GUEST, eventId, 'create')).rejects.toThrow('timeout');
+      await expect(
+        service.pushParticipantEvent(google.api, GUEST, eventId, 'create', { connectionGeneration: 0 }),
+      ).rejects.toThrow('timeout');
       expect(google.liveCopiesOf(eventId)).toHaveLength(1);
       expect(link()?.google_event_id ?? null).toBeNull();
 
-      await service.pushParticipantEvent(google.api, GUEST, eventId, 'create');
+      await service.pushParticipantEvent(google.api, GUEST, eventId, 'create', { connectionGeneration: 0 });
 
       const copies = google.liveCopiesOf(eventId);
       expect(copies).toHaveLength(1);
@@ -399,9 +401,11 @@ describe('the Google id of a copy the bot creates (#875)', () => {
 
     test('an update push for a copy created without a recorded link adopts it', async () => {
       google.failNextInsert('lose-answer');
-      await expect(service.pushParticipantEvent(google.api, GUEST, eventId, 'create')).rejects.toThrow('timeout');
+      await expect(
+        service.pushParticipantEvent(google.api, GUEST, eventId, 'create', { connectionGeneration: 0 }),
+      ).rejects.toThrow('timeout');
 
-      await service.pushParticipantEvent(google.api, GUEST, eventId, 'update');
+      await service.pushParticipantEvent(google.api, GUEST, eventId, 'update', { connectionGeneration: 0 });
 
       expect(google.calls.insert).toBe(1);
       expect(link()?.google_event_id).toBe(google.liveCopiesOf(eventId)[0]!.id);
@@ -415,9 +419,11 @@ describe('the Google id of a copy the bot creates (#875)', () => {
       });
       // 'g-dead' was never stored in the double: Google answers 404 to its update and to the probe read.
       google.failNextInsert('lose-answer');
-      await expect(service.pushParticipantEvent(google.api, GUEST, eventId, 'update')).rejects.toThrow('timeout');
+      await expect(
+        service.pushParticipantEvent(google.api, GUEST, eventId, 'update', { connectionGeneration: 0 }),
+      ).rejects.toThrow('timeout');
 
-      await service.pushParticipantEvent(google.api, GUEST, eventId, 'update');
+      await service.pushParticipantEvent(google.api, GUEST, eventId, 'update', { connectionGeneration: 0 });
 
       const copies = google.liveCopiesOf(eventId);
       expect(copies).toHaveLength(1);
@@ -435,7 +441,7 @@ describe('the Google id of a copy the bot creates (#875)', () => {
       await service.pushEvent(google.api, OWNER, eventId, 'create');
       const ownerCopy = row().google_event_id!;
 
-      await service.pushParticipantEvent(google.api, GUEST, eventId, 'create');
+      await service.pushParticipantEvent(google.api, GUEST, eventId, 'create', { connectionGeneration: 0 });
 
       const guestCopy = participantSyncRepo.getByUserAndEvent(GUEST, eventId)!.google_event_id!;
       expect(guestCopy).not.toBe(ownerCopy);
@@ -444,7 +450,7 @@ describe('the Google id of a copy the bot creates (#875)', () => {
     });
 
     test('the same holds when the guest link is made first', async () => {
-      await service.pushParticipantEvent(google.api, GUEST, eventId, 'create');
+      await service.pushParticipantEvent(google.api, GUEST, eventId, 'create', { connectionGeneration: 0 });
       const guestCopy = participantSyncRepo.getByUserAndEvent(GUEST, eventId)!.google_event_id!;
 
       await service.pushEvent(google.api, OWNER, eventId, 'create');

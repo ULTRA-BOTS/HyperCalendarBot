@@ -9,6 +9,48 @@ import type { CalendarEvent } from '../../database/types.ts';
 import { syncLogger } from '../../utils/logger.ts';
 import type { GoogleSyncJobData } from './sync-queue.ts';
 
+type PushAction = 'create' | 'update' | 'delete';
+type PushJobInput = Pick<GoogleSyncJobData, 'userId' | 'googleEventId' | 'calendarId'> & {
+  type: 'push-event' | 'push-participant-event';
+  eventId: number;
+  action: PushAction;
+};
+
+/** A target captured before an intervening await must carry its original connection. */
+export type GooglePushScheduleOptions = { connectionGeneration: number } & (
+  | { googleEventId: string; calendarId: string }
+  | { googleEventId?: never; calendarId?: never }
+);
+
+/** New producers capture identity synchronously with their target, before UI/notification awaits. */
+export function captureGooglePushJob(
+  syncRepo: Pick<GoogleSyncRepository, 'getConnectionGeneration'>,
+  target: PushJobInput,
+): (PushJobInput & { connectionGeneration: number }) | null {
+  const connectionGeneration = syncRepo.getConnectionGeneration(target.userId);
+  return connectionGeneration === null ? null : { ...target, connectionGeneration };
+}
+
+type ScheduledPush = {
+  job: PushJobInput & { connectionGeneration: number };
+  prepareLocalState: boolean;
+};
+
+/** A saved target may need reconciliation; an unsent stale create/update has no external effect. */
+function prepareScheduledPush(
+  syncRepo: GoogleSyncRepository,
+  target: PushJobInput,
+  opts: GooglePushScheduleOptions | undefined,
+): ScheduledPush | null {
+  const job = opts ? { ...target, ...opts } : captureGooglePushJob(syncRepo, target);
+  if (!job) return null;
+  if (job.connectionGeneration !== syncRepo.getConnectionGeneration(target.userId)) {
+    return job.action === 'delete' || job.googleEventId ? { job, prepareLocalState: false } : null;
+  }
+  if (job.googleEventId) return { job, prepareLocalState: false };
+  return syncRepo.getSyncState(target.userId)?.status === 'active' ? { job, prepareLocalState: true } : null;
+}
+
 export function createPushScheduler(
   syncRepo: GoogleSyncRepository,
   eventRepo: EventRepository,
@@ -17,36 +59,34 @@ export function createPushScheduler(
   return async function schedulePush(
     userId: number,
     eventId: number,
-    action: 'create' | 'update' | 'delete',
-    opts?: { googleEventId?: string },
+    action: PushAction,
+    opts?: GooglePushScheduleOptions,
   ): Promise<void> {
-    const syncState = syncRepo.getSyncState(userId);
-    if (syncState?.status !== 'active') return;
-
-    let effectiveAction = action;
-
-    if (action === 'update') {
-      const event = eventRepo.findById(eventId, userId);
-      if (!event) return;
-      // Event was never pushed to Google — treat as create so sync-service can insert it
-      if (!event.google_event_id) effectiveAction = 'create';
+    const prepared = prepareScheduledPush(syncRepo, { type: 'push-event', userId, eventId, action }, opts);
+    if (!prepared) return;
+    const { job } = prepared;
+    if (!prepared.prepareLocalState) {
+      await queue.add(job.type, job);
+      return;
     }
 
     if (action !== 'delete') {
+      const event = eventRepo.findById(eventId, userId);
+      // Group master rows are synchronized through participant copies, never an owner copy.
+      if (!event || event.owner_type === 'group') return;
+      if (action === 'update' && !event.google_event_id) job.action = 'create';
+    }
+
+    if (action === 'delete') {
+      const event = eventRepo.findByIdIncludingSoftDeleted(eventId, userId);
+      if (event?.google_event_id) {
+        job.googleEventId = event.google_event_id;
+        job.calendarId = event.google_calendar_id ?? 'primary';
+      }
+    } else {
       eventRepo.updateSyncFields(eventId, { sync_status: 'pending_push' });
     }
-
-    const jobData: GoogleSyncJobData = {
-      type: 'push-event',
-      userId,
-      eventId,
-      action: effectiveAction,
-    };
-    if (action === 'delete' && opts?.googleEventId) {
-      jobData.googleEventId = opts.googleEventId;
-    }
-
-    await queue.add('push-event', jobData);
+    await queue.add(job.type, job);
   };
 }
 
@@ -58,39 +98,35 @@ export function createParticipantPushScheduler(
   return async function scheduleParticipantPush(
     participantUserId: number,
     eventId: number,
-    action: 'create' | 'update' | 'delete',
+    action: PushAction,
+    opts?: GooglePushScheduleOptions,
   ): Promise<void> {
-    const syncState = syncRepo.getSyncState(participantUserId);
-    if (syncState?.status !== 'active') return;
-
-    if (action === 'create') {
-      participantSyncRepo.upsert(participantUserId, eventId, {
-        sync_status: 'pending_push',
-      });
-    } else if (action === 'update') {
-      const existing = participantSyncRepo.getByUserAndEvent(participantUserId, eventId);
-      if (existing) {
-        participantSyncRepo.updateSyncFields(participantUserId, eventId, {
-          sync_status: 'pending_push',
-        });
-      } else {
-        // Not yet synced — create instead
-        participantSyncRepo.upsert(participantUserId, eventId, {
-          sync_status: 'pending_push',
-        });
-      }
+    const prepared = prepareScheduledPush(
+      syncRepo,
+      { type: 'push-participant-event', userId: participantUserId, eventId, action },
+      opts,
+    );
+    if (!prepared) return;
+    const { job } = prepared;
+    if (!prepared.prepareLocalState) {
+      await queue.add(job.type, job);
+      return;
     }
 
-    const job: GoogleSyncJobData = { type: 'push-participant-event', userId: participantUserId, eventId, action };
-    if (action === 'delete') {
-      // The event delete removes this row before the worker runs; carry the copy's identity.
+    if (action === 'create') {
+      participantSyncRepo.upsert(participantUserId, eventId, { sync_status: 'pending_push' });
+    } else if (action === 'update') {
+      const existing = participantSyncRepo.getByUserAndEvent(participantUserId, eventId);
+      if (existing) participantSyncRepo.updateSyncFields(participantUserId, eventId, { sync_status: 'pending_push' });
+      else participantSyncRepo.upsert(participantUserId, eventId, { sync_status: 'pending_push' });
+    } else {
       const copy = participantSyncRepo.getByUserAndEvent(participantUserId, eventId);
       if (copy?.google_event_id) {
         job.googleEventId = copy.google_event_id;
         job.calendarId = copy.google_calendar_id;
       }
     }
-    await queue.add('push-participant-event', job);
+    await queue.add(job.type, job);
   };
 }
 

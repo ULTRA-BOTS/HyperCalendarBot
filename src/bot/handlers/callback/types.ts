@@ -75,7 +75,14 @@ export interface CallbackHandlerOpts {
   editProposalDeps?: {
     editProposalRepo: EditProposalRepository;
     sendMessage: (chatId: number, text: string, options?: { parse_mode: ParseMode }) => Promise<void>;
-    enqueueSyncJob?: (job: { type: string; userId: number; eventId: number; action: string }) => Promise<void>;
+    getGoogleConnectionGeneration?: (userId: number) => number | null;
+    enqueueSyncJob?: (job: {
+      type: string;
+      userId: number;
+      eventId: number;
+      action: string;
+      connectionGeneration: number;
+    }) => Promise<void>;
   };
   /** Set only when the bot can place calls; without it /settings hides call reminders. */
   callSettingsRepo?: CallSettingsRepository;

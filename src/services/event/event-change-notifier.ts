@@ -2,14 +2,17 @@ import type { Queue } from 'bullmq';
 import { type Lang, t } from '../../config/constants.ts';
 import type { EditProposalRepository } from '../../database/repositories/edit-proposal.repository.ts';
 import type { EventRepository } from '../../database/repositories/event.repository.ts';
+import type { GooglePushBinding, GooglePushRepository } from '../../database/repositories/google-push.repository.ts';
+import type { GoogleSyncRepository } from '../../database/repositories/google-sync.repository.ts';
 import type { InvitationRepository } from '../../database/repositories/invitation.repository.ts';
 import type { ParticipantRepository } from '../../database/repositories/participant.repository.ts';
 import type { ParticipantGoogleSyncRepository } from '../../database/repositories/participant-google-sync.repository.ts';
-import type { CalendarEvent } from '../../database/types.ts';
+import type { CalendarEvent, ParticipantGoogleSync } from '../../database/types.ts';
 import { allDayCalendarDate, getDayRangeUtc } from '../../utils/date.ts';
 import { logger } from '../../utils/logger.ts';
 import type { FieldChange } from '../google/change-detection.ts';
 import { formatChanges, getSharedChanges, hasTimeChange } from '../google/change-detection.ts';
+import { captureGooglePushJob } from '../google/push-scheduler.ts';
 import type { GoogleSyncJobData } from '../google/sync-queue.ts';
 import type { ReminderMaterializer } from '../notification/materializer.ts';
 import { expandRecurrence } from './recurrence.ts';
@@ -22,6 +25,16 @@ export interface ChangeNotifierOptions {
   source?: ChangeSource;
 }
 
+/** Google targets captured at the initiating operation, before any asynchronous fan-out. */
+export interface EventDeletionContext {
+  readonly eventId: number;
+  readonly ownerId: number;
+  readonly copies: ReadonlyMap<number, ParticipantGoogleSync | null>;
+  readonly ownerPush: ReturnType<typeof captureGooglePushJob>;
+  readonly ownerBinding: GooglePushBinding | null;
+  readonly participantPushes: ReadonlyMap<number, ReturnType<typeof captureGooglePushJob>>;
+}
+
 export interface EventChangeNotifierDeps {
   eventRepo: Pick<EventRepository, 'getExceptions'>;
   participantRepo: ParticipantRepository;
@@ -30,6 +43,8 @@ export interface EventChangeNotifierDeps {
   invitationRepo: InvitationRepository;
   materializer: ReminderMaterializer;
   syncQueue: Queue<GoogleSyncJobData>;
+  syncRepo: Pick<GoogleSyncRepository, 'getConnectionGeneration' | 'logSync'>;
+  googlePushRepo: Pick<GooglePushRepository, 'getBinding'>;
   notifyUser: (userId: number, text: string) => Promise<void>;
   editMessage: (chatId: number, messageId: number, text: string) => Promise<void>;
   getUserLang: (userId: number) => Lang;
@@ -72,12 +87,26 @@ export class EventChangeNotifier {
       (p) => p.status !== 'declined' && p.user_id !== event.user_id && !excludeUserIds?.includes(p.user_id),
     );
 
+    const ownerPush = captureGooglePushJob(this.deps.syncRepo, {
+      type: 'push-event',
+      userId: event.user_id,
+      eventId: event.id,
+      action: 'update',
+    });
+    const participantPushes = new Map(
+      active.map((p) => [
+        p.user_id,
+        captureGooglePushJob(this.deps.syncRepo, {
+          type: 'push-participant-event',
+          userId: p.user_id,
+          eventId: event.id,
+          action: 'update',
+        }),
+      ]),
+    );
+
     // Reserve existing copies before any await: their old content is not a baseline for a new proposal.
-    for (const participant of active) {
-      if (this.deps.participantSyncRepo.getByUserAndEvent(participant.user_id, event.id)) {
-        this.deps.participantSyncRepo.updateSyncFields(participant.user_id, event.id, { sync_status: 'pending_push' });
-      }
-    }
+    this.markParticipantCopiesPending(event.id, active);
 
     if (!skipProposalExpiry) {
       await this.expirePendingProposals(event);
@@ -92,29 +121,25 @@ export class EventChangeNotifier {
         logger.error({ err, userId: p.user_id, eventId: event.id }, 'Failed to notify participant about event change');
       });
 
-      await this.deps.syncQueue
-        .add('push-participant-event', {
-          type: 'push-participant-event',
-          userId: p.user_id,
-          eventId: event.id,
-          action: 'update',
-        })
-        .catch((err) => {
-          logger.error({ err, userId: p.user_id, eventId: event.id }, 'Failed to enqueue participant GCal push');
-        });
+      const push = participantPushes.get(p.user_id);
+      if (!push) continue;
+      await this.deps.syncQueue.add(push.type, push).catch((err) => {
+        logger.error({ err, userId: p.user_id, eventId: event.id }, 'Failed to enqueue participant GCal push');
+      });
     }
 
-    if (source === 'bot' || source === 'proposal_accept') {
-      await this.deps.syncQueue
-        .add('push-event', {
-          type: 'push-event',
-          userId: event.user_id,
-          eventId: event.id,
-          action: 'update',
-        })
-        .catch((err) => {
-          logger.error({ err, eventId: event.id }, 'Failed to enqueue organizer GCal push');
-        });
+    if (ownerPush && (source === 'bot' || source === 'proposal_accept')) {
+      await this.deps.syncQueue.add(ownerPush.type, ownerPush).catch((err) => {
+        logger.error({ err, eventId: event.id }, 'Failed to enqueue organizer GCal push');
+      });
+    }
+  }
+
+  private markParticipantCopiesPending(eventId: number, participants: ReadonlyArray<{ user_id: number }>): void {
+    for (const participant of participants) {
+      if (this.deps.participantSyncRepo.getByUserAndEvent(participant.user_id, eventId)) {
+        this.deps.participantSyncRepo.updateSyncFields(participant.user_id, eventId, { sync_status: 'pending_push' });
+      }
     }
   }
 
@@ -156,6 +181,186 @@ export class EventChangeNotifier {
     );
   }
 
+  captureDeletionContext(event: CalendarEvent): EventDeletionContext {
+    const active = this.deps.participantRepo
+      .getByEvent(event.id)
+      .filter((p) => p.status !== 'declined' && p.user_id !== event.user_id);
+    // Read before the first await: the event delete removes these rows in the same tick,
+    // and the queued delete job must still know which Google copy to remove.
+    const copies = new Map(
+      active.map((p) => [p.user_id, this.deps.participantSyncRepo.getByUserAndEvent(p.user_id, event.id)]),
+    );
+    const ownerPush = captureGooglePushJob(this.deps.syncRepo, {
+      type: 'push-event',
+      userId: event.user_id,
+      eventId: event.id,
+      action: 'delete',
+      ...(event.google_event_id
+        ? { googleEventId: event.google_event_id, calendarId: event.google_calendar_id ?? 'primary' }
+        : {}),
+    });
+    const participantPushes = new Map(
+      active.map((p) => {
+        const copy = copies.get(p.user_id);
+        return [
+          p.user_id,
+          captureGooglePushJob(this.deps.syncRepo, {
+            type: 'push-participant-event',
+            userId: p.user_id,
+            eventId: event.id,
+            action: 'delete',
+            ...(copy?.google_event_id
+              ? { googleEventId: copy.google_event_id, calendarId: copy.google_calendar_id }
+              : {}),
+          }),
+        ];
+      }),
+    );
+    // A null job means no original connection. A job without an external ID still
+    // retains its generation; a late create is unresolved until its receipt is reconciled.
+    const ownerBinding = this.deps.googlePushRepo.getBinding(event.id, event.user_id);
+    return { eventId: event.id, ownerId: event.user_id, copies, ownerPush, ownerBinding, participantPushes };
+  }
+
+  /**
+   * Called synchronously immediately before deletion/cascade. An in-flight create can have
+   * returned while the caller awaited enqueue; learn its ID only within the original binding.
+   * Never mutate the context or jobs already queued by the initiating caller.
+   */
+  refreshDeletionContext(event: CalendarEvent, original: EventDeletionContext): EventDeletionContext {
+    if (original.eventId !== event.id || original.ownerId !== event.user_id) {
+      throw new Error('Deletion context belongs to a different event or owner');
+    }
+    const { copies, participantPushes } = this.refreshParticipantDeletionTargets(event, original);
+    const ownerPush = this.refreshOwnerDeletionTarget(event, original);
+    return { ...original, copies, participantPushes, ownerPush };
+  }
+
+  private refreshParticipantDeletionTargets(event: CalendarEvent, original: EventDeletionContext) {
+    const copies = new Map(original.copies);
+    const participantPushes = new Map(original.participantPushes);
+    for (const current of this.deps.participantSyncRepo.getSyncedByEvent(event.id)) {
+      if (!current.google_event_id) continue;
+      const before = original.copies.get(current.user_id);
+      const push = original.participantPushes.get(current.user_id);
+      const generation = this.deps.syncRepo.getConnectionGeneration(current.user_id);
+      if (
+        push &&
+        generation === push.connectionGeneration &&
+        push.googleEventId === current.google_event_id &&
+        push.calendarId === current.google_calendar_id
+      )
+        continue;
+      if (
+        push &&
+        generation === push.connectionGeneration &&
+        !push.googleEventId &&
+        before &&
+        !before.google_event_id &&
+        before.id === current.id &&
+        before.google_calendar_id === current.google_calendar_id
+      ) {
+        // Mapping IDs are AUTOINCREMENT (migration 051); a replacement row cannot reuse this identity.
+        copies.set(current.user_id, current);
+        participantPushes.set(current.user_id, {
+          ...push,
+          googleEventId: current.google_event_id,
+          calendarId: current.google_calendar_id,
+        });
+      } else {
+        this.retainChangedDeletionTarget(
+          event.id,
+          current.user_id,
+          current.google_event_id,
+          current.google_calendar_id,
+          generation,
+          push?.connectionGeneration ?? null,
+          'participant',
+        );
+      }
+    }
+    return { copies, participantPushes };
+  }
+
+  private refreshOwnerDeletionTarget(event: CalendarEvent, original: EventDeletionContext) {
+    let ownerPush = original.ownerPush;
+    const current = this.deps.googlePushRepo.getBinding(event.id, event.user_id);
+    const before = original.ownerBinding;
+    if (current?.google_event_id) {
+      const sameSavedTarget =
+        ownerPush?.connectionGeneration === current.google_connection_generation &&
+        ownerPush?.googleEventId === current.google_event_id &&
+        ownerPush?.calendarId === (current.google_calendar_id ?? 'primary');
+      if (!sameSavedTarget && ownerPush && this.isFirstOwnerCreateAcknowledgement(before, current, ownerPush)) {
+        // The only binding change is the first null -> ID acknowledgement (migration 072).
+        ownerPush = {
+          ...ownerPush,
+          googleEventId: current.google_event_id,
+          calendarId: current.google_calendar_id ?? 'primary',
+        };
+      } else if (!sameSavedTarget) {
+        this.retainChangedDeletionTarget(
+          event.id,
+          event.user_id,
+          current.google_event_id,
+          current.google_calendar_id ?? 'primary',
+          current.google_connection_generation,
+          ownerPush?.connectionGeneration ?? null,
+          'owner',
+        );
+      }
+    }
+    return ownerPush;
+  }
+
+  private isFirstOwnerCreateAcknowledgement(
+    before: GooglePushBinding | null,
+    current: GooglePushBinding,
+    push: NonNullable<EventDeletionContext['ownerPush']>,
+  ): boolean {
+    return (
+      !push.googleEventId &&
+      !!before &&
+      !before.google_event_id &&
+      before.id === current.id &&
+      before.user_id === current.user_id &&
+      before.google_connection_generation === current.google_connection_generation &&
+      push.connectionGeneration === current.google_connection_generation &&
+      before.google_calendar_id === current.google_calendar_id &&
+      current.google_binding_generation === before.google_binding_generation + 1
+    );
+  }
+
+  private retainChangedDeletionTarget(
+    eventId: number,
+    userId: number,
+    googleEventId: string,
+    calendarId: string,
+    connectionGeneration: number | null,
+    originalConnectionGeneration: number | null,
+    targetKind: 'owner' | 'participant',
+  ): void {
+    // The cascade is about to erase this link. Preserve the observed target without authorizing
+    // an old delete to use a new binding or claiming that its external cleanup happened.
+    this.deps.syncRepo.logSync({
+      user_id: userId,
+      event_id: eventId,
+      google_event_id: googleEventId,
+      direction: 'push',
+      action: 'delete',
+      details: JSON.stringify({
+        kind: 'google_push_ack',
+        version: 1,
+        outcome: 'deletion_binding_changed',
+        requiresReconciliation: true,
+        targetKind,
+        calendarId,
+        connectionGeneration,
+        originalConnectionGeneration,
+      }),
+    });
+  }
+
   /**
    * `notifyParticipants: false` keeps every side effect of the delete (invitation cards, the
    * participants' Google copies, the sync rows) but sends no new message to the participants: a
@@ -171,27 +376,21 @@ export class EventChangeNotifier {
     source: ChangeSource;
     notifyParticipants?: boolean;
     committed?: Promise<void>;
+    deletionContext?: EventDeletionContext;
   }): Promise<void> {
     const { event, source, notifyParticipants = true, committed } = params;
     if (event.owner_type !== 'user') return;
 
     const participants = this.deps.participantRepo.getByEvent(event.id);
     const active = participants.filter((p) => p.status !== 'declined' && p.user_id !== event.user_id);
-    // Read before the first await: the event delete removes these rows in the same tick,
-    // and the queued delete job must still know which Google copy to remove.
-    const copies = new Map(
-      active.map((p) => [p.user_id, this.deps.participantSyncRepo.getByUserAndEvent(p.user_id, event.id)]),
-    );
+    const context = params.deletionContext ?? this.captureDeletionContext(event);
+    if (context.eventId !== event.id || context.ownerId !== event.user_id) {
+      throw new Error('Deletion context belongs to a different event or owner');
+    }
+    const { ownerPush, participantPushes } = context;
     // Read before the first await: EventService.deleteEvent does not await this method and cancels the
     // invitations right after it returns, so later reads would no longer see which ones were open.
-    const openCards = this.deps.invitationRepo
-      .getByEvent(event.id)
-      .flatMap(({ id, invitee_id, inviter_id, status, chat_id, message_id }) =>
-        chat_id != null && message_id != null && (status === 'pending' || status === 'maybe' || status === 'accepted')
-          ? // A group card (negative invitee_id: the chat) was written in the inviter's language.
-            [{ id, langUserId: invitee_id < 0 ? inviter_id : invitee_id, chatId: chat_id, messageId: message_id }]
-          : [],
-      );
+    const openCards = this.captureOpenInvitationCards(event.id);
 
     await committed;
     await this.expirePendingProposals(event);
@@ -216,37 +415,42 @@ export class EventChangeNotifier {
           );
         });
       }
-
-      const copy = copies.get(p.user_id);
-      await this.deps.syncQueue
-        .add('push-participant-event', {
-          type: 'push-participant-event',
-          userId: p.user_id,
-          eventId: event.id,
-          action: 'delete',
-          ...(copy?.google_event_id
-            ? { googleEventId: copy.google_event_id, calendarId: copy.google_calendar_id }
-            : {}),
-        })
-        .catch((err) => {
-          logger.error({ err, userId: p.user_id, eventId: event.id }, 'Failed to enqueue participant GCal delete');
-        });
     }
 
-    if (source === 'bot') {
-      await this.deps.syncQueue
-        .add('push-event', {
-          type: 'push-event',
-          userId: event.user_id,
-          eventId: event.id,
-          action: 'delete',
-        })
-        .catch((err) => {
-          logger.error({ err, eventId: event.id }, 'Failed to enqueue organizer GCal delete');
-        });
+    // Targets belong to the captured deletion, including mappings removed before this continuation.
+    for (const [userId, push] of participantPushes) {
+      if (!push) continue;
+      await this.deps.syncQueue.add(push.type, push).catch((err) => {
+        logger.error({ err, userId, eventId: event.id }, 'Failed to enqueue participant GCal delete');
+      });
     }
 
-    this.deps.participantSyncRepo.deleteByEvent(event.id);
+    if (source === 'bot' && ownerPush) {
+      await this.deps.syncQueue.add(ownerPush.type, ownerPush).catch((err) => {
+        logger.error({ err, eventId: event.id }, 'Failed to enqueue organizer GCal delete');
+      });
+    }
+
+    this.deleteCapturedParticipantMappings(context);
+  }
+
+  private deleteCapturedParticipantMappings(context: EventDeletionContext): void {
+    const { copies, participantPushes } = context;
+    for (const [userId, copy] of copies) {
+      const push = participantPushes.get(userId);
+      if (copy && push) this.deps.participantSyncRepo.deleteIfCurrent(copy, push.connectionGeneration);
+    }
+  }
+
+  private captureOpenInvitationCards(eventId: number) {
+    return this.deps.invitationRepo
+      .getByEvent(eventId)
+      .flatMap(({ id, invitee_id, inviter_id, status, chat_id, message_id }) =>
+        chat_id != null && message_id != null && (status === 'pending' || status === 'maybe' || status === 'accepted')
+          ? // A group card (negative invitee_id: the chat) was written in the inviter's language.
+            [{ id, langUserId: invitee_id < 0 ? inviter_id : invitee_id, chatId: chat_id, messageId: message_id }]
+          : [],
+      );
   }
 
   private async expirePendingProposals(event: CalendarEvent): Promise<void> {

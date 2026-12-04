@@ -23,6 +23,7 @@ interface ProposalReview {
   proposal: EditProposal;
   proposalDeps: EditProposalDeps;
   eventTitle: string;
+  connectionGeneration?: number | null;
 }
 
 function parseFieldChanges(proposal: EditProposal): FieldChange[] {
@@ -40,7 +41,7 @@ export function registerProposalRoutes(dispatch: CallbackDispatch, deps: Callbac
     lang: Lang,
     proposalId: number,
     proposals: EditProposalDeps,
-  ): Promise<EditProposal | null> {
+  ): Promise<{ proposal: EditProposal; connectionGeneration?: number | null } | null> {
     const proposal = proposals.editProposalRepo.findById(proposalId);
     if (!proposal) {
       await ctx.answer({ text: t(lang).callbackErrors.proposalNotFound });
@@ -59,7 +60,7 @@ export function registerProposalRoutes(dispatch: CallbackDispatch, deps: Callbac
       await ctx.answer({ text: t(lang).callbackErrors.notAuthorized });
       return null;
     }
-    return proposal;
+    return { proposal, connectionGeneration: proposals.getGoogleConnectionGeneration?.(proposal.proposer_id) };
   }
 
   function proposerLanguage(proposal: EditProposal, lang: Lang): Lang {
@@ -103,17 +104,19 @@ export function registerProposalRoutes(dispatch: CallbackDispatch, deps: Callbac
   async function rejectEditProposal(review: ProposalReview): Promise<void> {
     const { ctx, lang, proposal, proposalDeps: proposals, eventTitle } = review;
     const isGoogleSync = proposal.source === 'google_sync';
+    const { connectionGeneration } = review;
     proposals.editProposalRepo.updateStatus(proposal.id, 'rejected');
     await ctx.answer();
     await ctx.editText(t(lang).callbackErrors.proposalRejected);
 
-    if (isGoogleSync && proposals.enqueueSyncJob) {
+    if (isGoogleSync && proposals.enqueueSyncJob && connectionGeneration != null) {
       proposals
         .enqueueSyncJob({
           type: 'push-participant-event',
           userId: proposal.proposer_id,
           eventId: proposal.event_id,
           action: 'update',
+          connectionGeneration,
         })
         .catch(() => {});
     }
@@ -137,8 +140,9 @@ export function registerProposalRoutes(dispatch: CallbackDispatch, deps: Callbac
     if (!editProposalDeps) return;
     const subAction = parts[1];
     const lang = (user.language ?? 'en') as Lang;
-    const proposal = await loadOwnedPendingProposal(ctx, user, lang, Number(parts[2]), editProposalDeps);
-    if (!proposal) return;
+    const captured = await loadOwnedPendingProposal(ctx, user, lang, Number(parts[2]), editProposalDeps);
+    if (!captured) return;
+    const { proposal, connectionGeneration } = captured;
     // `await` above yields, so a second tap on the same proposal may have passed the same pending check. Re-read
     // the status in the same synchronous run as the transition below: exactly one tap may act on a proposal.
     const current = editProposalDeps.editProposalRepo.findById(proposal.id);
@@ -154,7 +158,15 @@ export function registerProposalRoutes(dispatch: CallbackDispatch, deps: Callbac
     // is not an IDOR (we already verified `ownerId === user.telegram_id`).
     const eventForTitle = eventService.getEventIncludingSoftDeleted(proposal.event_id, user.telegram_id);
     const eventTitle = eventForTitle?.title ?? `#${proposal.event_id}`;
-    const review: ProposalReview = { ctx, user, lang, proposal, proposalDeps: editProposalDeps, eventTitle };
+    const review: ProposalReview = {
+      ctx,
+      user,
+      lang,
+      proposal,
+      proposalDeps: editProposalDeps,
+      eventTitle,
+      connectionGeneration,
+    };
 
     if (subAction === 'accept') {
       await acceptEditProposal(review);

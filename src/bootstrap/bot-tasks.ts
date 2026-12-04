@@ -81,6 +81,7 @@ function buildExpiryHandlers(
         editProposalRepo: db.editProposals,
         eventRepo: db.events,
         syncQueue: googleSyncQueue,
+        syncRepo: db.googleSync,
         notifyUser: (userId, text) =>
           sendThroughBot(botRef, userId, text, (err) =>
             botLogger.error({ err, userId }, 'Failed to notify about edit proposal expiry'),

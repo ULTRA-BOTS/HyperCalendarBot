@@ -21,6 +21,7 @@ import {
   createEventCopiesPushScheduler,
   createParticipantPushScheduler,
   createPushScheduler,
+  type GooglePushScheduleOptions,
 } from '../../../src/services/google/push-scheduler.ts';
 import type { GoogleSyncJobData } from '../../../src/services/google/sync-queue.ts';
 import { SyncService } from '../../../src/services/google/sync-service.ts';
@@ -74,6 +75,27 @@ interface GoogleWrite {
 
 let db: Database;
 afterEach(() => db.close());
+
+function scheduledPushExecution(job: GoogleSyncJobData): {
+  eventId: number;
+  action: 'create' | 'update';
+  execution: GooglePushScheduleOptions;
+} {
+  if (job.action === 'delete') throw new Error('Location scenarios must not enqueue deletion jobs');
+  if (job.eventId === undefined || !job.action) throw new Error(`incomplete job ${job.type}`);
+  const generation = job.connectionGeneration;
+  if (typeof generation !== 'number' || !Number.isSafeInteger(generation) || generation < 0) {
+    throw new Error('Scheduler did not capture a valid Google connection');
+  }
+  if ((job.googleEventId === undefined) !== (job.calendarId === undefined)) {
+    throw new Error('Scheduler did not capture a complete Google target');
+  }
+  const execution: GooglePushScheduleOptions =
+    job.googleEventId !== undefined && job.calendarId !== undefined
+      ? { connectionGeneration: generation, googleEventId: job.googleEventId, calendarId: job.calendarId }
+      : { connectionGeneration: generation };
+  return { eventId: job.eventId, action: job.action, execution };
+}
 
 function setup(options: { ownerSynced?: boolean; groupEvent?: boolean } = {}) {
   db = new Database(':memory:');
@@ -165,10 +187,12 @@ function setup(options: { ownerSynced?: boolean; groupEvent?: boolean } = {}) {
     };
     const google = api as unknown as GoogleCalendarApi;
     for (const job of jobs.splice(0)) {
-      if (job.eventId === undefined || !job.action) throw new Error(`incomplete job ${job.type}`);
-      if (job.type === 'push-event') await sync.pushEvent(google, job.userId, job.eventId, job.action);
+      const { eventId, action, execution } = scheduledPushExecution(job);
+      if (job.type === 'push-event') {
+        await sync.pushEvent(google, job.userId, eventId, action, execution.connectionGeneration);
+      }
       if (job.type === 'push-participant-event') {
-        await sync.pushParticipantEvent(google, job.userId, job.eventId, job.action, participantSyncRepo);
+        await sync.pushParticipantEvent(google, job.userId, eventId, action, execution, participantSyncRepo);
       }
     }
     return writes;

@@ -5,6 +5,8 @@ import { migrations } from '../../../src/database/migrations.ts';
 import { EditProposalRepository } from '../../../src/database/repositories/edit-proposal.repository.ts';
 import { EventRepository } from '../../../src/database/repositories/event.repository.ts';
 import { EventReminderRepository } from '../../../src/database/repositories/event-reminder.repository.ts';
+import { GooglePushRepository } from '../../../src/database/repositories/google-push.repository.ts';
+import { GoogleSyncRepository } from '../../../src/database/repositories/google-sync.repository.ts';
 import { InvitationRepository } from '../../../src/database/repositories/invitation.repository.ts';
 import { NotificationPreferencesRepository } from '../../../src/database/repositories/notification-preferences.repository.ts';
 import { ParticipantRepository } from '../../../src/database/repositories/participant.repository.ts';
@@ -38,6 +40,8 @@ describe('Google rebuild preserves the current all-day occurrence', () => {
     reminders = new EventReminderRepository(db);
     materializer = new ReminderMaterializer(reminders, new NotificationPreferencesRepository(db));
     notifier = new EventChangeNotifier({
+      googlePushRepo: new GooglePushRepository(db),
+      syncRepo: new GoogleSyncRepository(db),
       eventRepo: events,
       participantRepo: new ParticipantRepository(db),
       editProposalRepo: new EditProposalRepository(db),

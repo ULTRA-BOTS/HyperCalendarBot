@@ -205,6 +205,13 @@ async function deleteOwnEvent(
   const refusal = unconfirmedDeleteRefusal(ctx, input.event_id);
   if (refusal) return refusal;
 
+  // Downstream notifier targets must be captured here as well: it must not rebind old IDs after the await.
+  const deletionContext = ctx.eventService.captureDeletionContext(input.event_id, userId);
+  // Capture the owner's target before awaiting participant queues; reconnect must not rebind this delete.
+  const googleEventId = event.google_event_id ?? undefined;
+  const calendarId = event.google_calendar_id ?? 'primary';
+  const connectionGeneration = ctx.google?.getConnectionGeneration?.(userId);
+
   // Remove from all participants' Google Calendars before deleting (parallel)
   const push = ctx.google?.scheduleParticipantPush;
   if (push && ctx.participantRepo) {
@@ -222,12 +229,15 @@ async function deleteOwnEvent(
     );
   }
 
-  const googleEventId = event.google_event_id ?? undefined;
-  ctx.eventService.deleteEvent(input.event_id, userId);
+  ctx.eventService.deleteEvent(input.event_id, userId, deletionContext);
 
-  if (ctx.google?.schedulePush && googleEventId) {
+  if (ctx.google?.schedulePush && googleEventId && connectionGeneration != null) {
     try {
-      await ctx.google.schedulePush(userId, input.event_id, 'delete', { googleEventId });
+      await ctx.google.schedulePush(userId, input.event_id, 'delete', {
+        googleEventId,
+        calendarId,
+        connectionGeneration,
+      });
     } catch (err) {
       logger.error({ err }, 'schedulePush failed');
     }

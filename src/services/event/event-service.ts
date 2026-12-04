@@ -10,7 +10,7 @@ import { logger } from '../../utils/logger.ts';
 import { computeEventDiff, snapshotFromCalendarEvent } from '../google/change-detection.ts';
 import type { ReminderMaterializer } from '../notification/materializer.ts';
 import type { DomainEventBus } from '../scheduled/domain-event-bus.ts';
-import type { ChangeNotifierOptions, EventChangeNotifier } from './event-change-notifier.ts';
+import type { ChangeNotifierOptions, EventChangeNotifier, EventDeletionContext } from './event-change-notifier.ts';
 import {
   computeFreeSpans,
   isWithinMembership,
@@ -170,10 +170,20 @@ export class EventService {
     return updated;
   }
 
-  deleteEvent(id: number, userId: number): boolean {
+  /** Carry the original Google binding through callers that await before the local delete. */
+  captureDeletionContext(id: number, userId: number): EventDeletionContext | undefined {
+    const event = this.eventRepo.findById(id, userId);
+    return event?.owner_type === 'user' ? this.changeNotifier?.captureDeletionContext(event) : undefined;
+  }
+
+  deleteEvent(id: number, userId: number, deletionContext?: EventDeletionContext): boolean {
+    if (deletionContext && (deletionContext.eventId !== id || deletionContext.ownerId !== userId)) {
+      throw new Error('Deletion context belongs to a different event or owner');
+    }
     const event = this.eventRepo.findById(id, userId);
     if (this.changeNotifier && event) {
-      this.changeNotifier.onEventDeleted({ event, source: 'bot' }).catch((err) => {
+      const context = deletionContext ? this.changeNotifier.refreshDeletionContext(event, deletionContext) : undefined;
+      this.changeNotifier.onEventDeleted({ event, source: 'bot', deletionContext: context }).catch((err) => {
         logger.error({ err, eventId: id }, 'EventChangeNotifier.onEventDeleted failed');
       });
     }

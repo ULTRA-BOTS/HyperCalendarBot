@@ -1,3 +1,5 @@
+import { GooglePushRepository } from '../../../src/database/repositories/google-push.repository.ts';
+import { GoogleSyncRepository } from '../../../src/database/repositories/google-sync.repository.ts';
 // test/services/event/event-delete-invitations.test.ts
 // Regression for #505: deleting an event must keep its invitation rows as history (open ones become
 // cancelled) and turn every delivered open invitation card into a cancelled notice without RSVP buttons.
@@ -68,6 +70,8 @@ function setup(): Fixture {
     new NotificationPreferencesRepository(db),
   );
   const changeNotifier = new EventChangeNotifier({
+    googlePushRepo: new GooglePushRepository(db),
+    syncRepo: new GoogleSyncRepository(db),
     eventRepo,
     participantRepo: participants,
     editProposalRepo: new EditProposalRepository(db),

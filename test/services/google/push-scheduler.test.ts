@@ -1,10 +1,15 @@
 import { beforeEach, describe, expect, mock, test } from 'bun:test';
-import type { GoogleSyncState } from '../../../src/database/types.ts';
+import type { EventRepository } from '../../../src/database/repositories/event.repository.ts';
+import type { GoogleSyncRepository } from '../../../src/database/repositories/google-sync.repository.ts';
+import type { CalendarEvent, GoogleSyncState } from '../../../src/database/types.ts';
+import type { GoogleSyncJobData } from '../../../src/services/google/sync-queue.ts';
+import { makeGoogleJob, makeGoogleQueue } from '../../helpers/google-sync-mocks.ts';
 import { mockBullmq } from '../../helpers/mock-bullmq.ts';
+import { partialOf } from '../ai/partial-stubs.ts';
 
 // ─── BullMQ mock ───────────────────────────────────────────────────────────────
 
-const mockQueueAdd = mock(async () => ({ id: 'j1' }));
+const mockQueueAdd = mock(async (_name: string, data: GoogleSyncJobData) => makeGoogleJob(data));
 
 mockBullmq({
   Queue: class MockQueue {
@@ -21,12 +26,26 @@ const { createPushScheduler } = await import('../../../src/services/google/push-
 
 const mockGetSyncState = mock((): GoogleSyncState | null => null);
 const mockUpdateSyncFields = mock(() => {});
-const mockFindById = mock((): { google_event_id: string | null } | null => null);
+const scheduledEvent = (fields: Pick<CalendarEvent, 'google_event_id' | 'owner_type'>): CalendarEvent =>
+  partialOf<CalendarEvent>('scheduledEvent', fields);
+const mockFindById = mock((): CalendarEvent | null =>
+  scheduledEvent({
+    google_event_id: null,
+    owner_type: 'user',
+  }),
+);
 
 function makeDeps() {
-  const syncRepo = { getSyncState: mockGetSyncState } as never;
-  const eventRepo = { updateSyncFields: mockUpdateSyncFields, findById: mockFindById } as never;
-  const queue = { add: mockQueueAdd } as never;
+  const syncRepo = partialOf<GoogleSyncRepository>('syncRepo', {
+    getSyncState: mockGetSyncState,
+    getConnectionGeneration: () => 0,
+  });
+  const eventRepo = partialOf<EventRepository>('eventRepo', {
+    updateSyncFields: mockUpdateSyncFields,
+    findById: mockFindById,
+    findByIdIncludingSoftDeleted: () => null,
+  });
+  const queue = makeGoogleQueue({ add: mockQueueAdd });
   return { syncRepo, eventRepo, queue };
 }
 
@@ -48,9 +67,9 @@ function makeActiveState(overrides: Partial<GoogleSyncState> = {}): GoogleSyncSt
 describe('createPushScheduler', () => {
   beforeEach(() => {
     mockQueueAdd.mockClear();
-    mockGetSyncState.mockClear();
+    mockGetSyncState.mockReset().mockImplementation(() => null);
     mockUpdateSyncFields.mockClear();
-    mockFindById.mockClear();
+    mockFindById.mockReset().mockImplementation(() => scheduledEvent({ google_event_id: null, owner_type: 'user' }));
   });
 
   test('does nothing when user has no sync state', async () => {
@@ -87,7 +106,7 @@ describe('createPushScheduler', () => {
 
   test('update with existing google_event_id queues as update', async () => {
     mockGetSyncState.mockReturnValueOnce(makeActiveState());
-    mockFindById.mockReturnValueOnce({ google_event_id: 'goog-123' });
+    mockFindById.mockReturnValueOnce(scheduledEvent({ google_event_id: 'goog-123', owner_type: 'user' }));
     const { syncRepo, eventRepo, queue } = makeDeps();
     const schedulePush = createPushScheduler(syncRepo, eventRepo, queue);
     await schedulePush(1, 10, 'update');
@@ -97,7 +116,7 @@ describe('createPushScheduler', () => {
 
   test('update without google_event_id queues as create', async () => {
     mockGetSyncState.mockReturnValueOnce(makeActiveState());
-    mockFindById.mockReturnValueOnce({ google_event_id: null });
+    mockFindById.mockReturnValueOnce(scheduledEvent({ google_event_id: null, owner_type: 'user' }));
     const { syncRepo, eventRepo, queue } = makeDeps();
     const schedulePush = createPushScheduler(syncRepo, eventRepo, queue);
     await schedulePush(1, 10, 'update');
@@ -115,14 +134,19 @@ describe('createPushScheduler', () => {
   });
 
   test('delete does not call updateSyncFields but queues job with googleEventId', async () => {
-    mockGetSyncState.mockReturnValueOnce(makeActiveState());
     const { syncRepo, eventRepo, queue } = makeDeps();
     const schedulePush = createPushScheduler(syncRepo, eventRepo, queue);
-    await schedulePush(1, 10, 'delete', { googleEventId: 'goog-456' });
+    await schedulePush(1, 10, 'delete', {
+      googleEventId: 'goog-456',
+      calendarId: 'saved-calendar',
+      connectionGeneration: 0,
+    });
     expect(mockUpdateSyncFields).not.toHaveBeenCalled();
     const [, jobData] = mockQueueAdd.mock.calls[0] as unknown as [string, { action: string; googleEventId: string }];
     expect(jobData.action).toBe('delete');
     expect(jobData.googleEventId).toBe('goog-456');
+    expect(mockGetSyncState).not.toHaveBeenCalled();
+    expect(jobData).toMatchObject({ calendarId: 'saved-calendar', connectionGeneration: 0 });
   });
 
   test('delete without googleEventId queues job without googleEventId field', async () => {

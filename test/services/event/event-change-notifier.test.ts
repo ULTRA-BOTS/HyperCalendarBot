@@ -77,6 +77,8 @@ function makeDeps(overrides: { participants?: EventParticipant[]; pendingProposa
   const deleteByEvent = mock(() => {});
 
   const deps = {
+    syncRepo: { getConnectionGeneration: () => 0, logSync: mock(() => {}) },
+    googlePushRepo: { getBinding: () => null },
     eventRepo: { getExceptions: mock(() => []) },
     participantRepo: {
       getByEvent: mock(() => participants),
@@ -87,6 +89,7 @@ function makeDeps(overrides: { participants?: EventParticipant[]; pendingProposa
     },
     participantSyncRepo: {
       deleteByEvent,
+      deleteIfCurrent: mock(() => true),
       getByUserAndEvent: mock(() => null),
     },
     materializer: {
@@ -235,7 +238,7 @@ describe('EventChangeNotifier.onEventDeleted', () => {
     const notifier = new EventChangeNotifier(deps as never);
     await notifier.onEventDeleted({ event: makeEvent(), source: 'google_sync' });
     expect(notifyUser).toHaveBeenCalledTimes(2);
-    expect(deleteByEvent).toHaveBeenCalledWith(1);
+    expect(deleteByEvent).not.toHaveBeenCalled(); // No broad cleanup after awaits; the domain delete owns the cascade.
     const calls = syncQueueAdd.mock.calls as unknown[][];
     const deleteJobs = calls.filter((c) => {
       const data = c[1] as { action?: string };
@@ -250,7 +253,7 @@ describe('EventChangeNotifier.onEventDeleted', () => {
     const notifier = new EventChangeNotifier(deps as unknown as EventChangeNotifierDeps);
     await notifier.onEventDeleted({ event: makeEvent(), source: 'google_sync', notifyParticipants: false });
     expect(notifyUser).not.toHaveBeenCalled();
-    expect(deleteByEvent).toHaveBeenCalledWith(1);
+    expect(deleteByEvent).not.toHaveBeenCalled(); // No broad cleanup after awaits; the domain delete owns the cascade.
     const deleteJobs = (syncQueueAdd.mock.calls as unknown[][]).filter(
       (c) => (c[1] as { action?: string }).action === 'delete',
     );
@@ -279,14 +282,19 @@ describe('EventChangeNotifier.onEventDeleted', () => {
     const notifier = new EventChangeNotifier(deps as unknown as EventChangeNotifierDeps);
     const gate = Promise.withResolvers<void>();
     const done = notifier.onEventDeleted({ event: makeEvent(), source: 'google_sync', committed: gate.promise });
-    expect(deps.participantRepo.getByEvent).toHaveBeenCalledTimes(1);
-    await Promise.resolve();
-    expect(notifyUser).not.toHaveBeenCalled();
-    expect(syncQueueAdd).not.toHaveBeenCalled();
-    gate.resolve();
-    await done;
-    expect(notifyUser).toHaveBeenCalledTimes(1);
-    expect(syncQueueAdd).toHaveBeenCalledTimes(1);
+    try {
+      expect(deps.participantRepo.getByEvent).toHaveBeenCalledWith(makeEvent().id);
+      await Promise.resolve();
+      expect(notifyUser).not.toHaveBeenCalled();
+      expect(syncQueueAdd).not.toHaveBeenCalled();
+      gate.resolve();
+      await done;
+      expect(notifyUser).toHaveBeenCalledTimes(1);
+      expect(syncQueueAdd).toHaveBeenCalledTimes(1);
+    } finally {
+      gate.resolve();
+      await Promise.allSettled([done]);
+    }
   });
 
   test('source=bot → push delete to organizer GCal', async () => {

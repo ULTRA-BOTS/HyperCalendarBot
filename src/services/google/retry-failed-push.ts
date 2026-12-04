@@ -1,6 +1,6 @@
 import type { Queue } from 'bullmq';
 import type { GoogleSyncRepository } from '../../database/repositories/google-sync.repository.ts';
-import { type GooglePushFailures, PushFailureReceiptCodec } from './push-failure.ts';
+import { type GooglePushFailures, googlePushRepairJob, PushFailureReceiptCodec } from './push-failure.ts';
 import type { GoogleSyncJobData } from './sync-queue.ts';
 
 interface RetryPlan {
@@ -23,7 +23,9 @@ export async function retryFailedGooglePush(
   const parsed = PushFailureReceiptCodec.safeParse(row?.details);
   if (!parsed.success) throw new Error('No Google push failure receipt at this id');
   const receipt = parsed.data;
-  const data: GoogleSyncJobData = { ...receipt.payload, failureLogId: receiptId };
+  // Validate the original receipt first, then the target-free wire form against the same fingerprint.
+  failures.assertRetryCurrent(receiptId, failures.capture({ ...receipt.payload, failureLogId: receiptId }));
+  const data = googlePushRepairJob(receipt, receiptId);
   failures.assertRetryCurrent(receiptId, failures.capture(data));
   const recoveryId = `google-push-repair-${receiptId}`;
   const retained = await queue.getJob(receipt.jobId);
@@ -46,6 +48,8 @@ export async function retryFailedGooglePush(
     applied: apply,
   };
   if (!apply) return result;
+  // Redis inspection awaited; a reconnect during it must not turn an obsolete repair into accepted work.
+  failures.assertRetryCurrent(receiptId, failures.capture(data));
   if (job) {
     await job.updateData(data);
     await job.retry('failed', { resetAttemptsMade: true, resetAttemptsStarted: true });

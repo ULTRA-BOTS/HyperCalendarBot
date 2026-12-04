@@ -31,7 +31,8 @@ const GOOGLE_CALENDAR_SCOPES = [
 export interface RedisLockClient {
   set(key: string, value: string, mode: 'NX', expMode: 'EX', seconds: number): Promise<string | null>;
   get(key: string): Promise<string | null>;
-  del(key: string): Promise<number>;
+  /** Atomic compare-and-delete when the adapter supports native Redis scripts. */
+  eval?(script: string, keyCount: number, ...args: string[]): Promise<unknown>;
 }
 
 // Token refresh is guarded by a 5-minute window: if the stored token expires
@@ -98,6 +99,8 @@ export class GoogleOAuthService {
       throw new GoogleNotConnectedError(userId);
     }
 
+    const connectionGeneration = this.syncRepo.getConnectionGeneration(userId);
+    if (connectionGeneration === null) throw new GoogleNotConnectedError(userId);
     const syncState = this.syncRepo.getSyncState(userId);
     if (syncState?.status === 'revoked') {
       throw new GoogleTokenRevokedError(userId);
@@ -115,7 +118,14 @@ export class GoogleOAuthService {
     const needsRefresh = !syncState?.expires_at || syncState.expires_at < thresholdIso;
 
     if (needsRefresh && this.redis) {
-      return this.getLockedAuthClient(client, this.redis, userId, refreshToken, syncState?.access_token);
+      return this.getLockedAuthClient(
+        client,
+        this.redis,
+        userId,
+        refreshToken,
+        syncState?.access_token,
+        connectionGeneration,
+      );
     }
 
     // No Redis or token still valid — set credentials and register token update handler
@@ -125,18 +135,19 @@ export class GoogleOAuthService {
     });
 
     client.on('tokens', (newTokens) => {
-      this.persistAccessToken(userId, newTokens);
+      this.persistAccessToken(userId, newTokens, connectionGeneration);
     });
 
     return client;
   }
 
-  private persistAccessToken(userId: number, newTokens: Credentials): void {
+  private persistAccessToken(userId: number, newTokens: Credentials, connectionGeneration: number): void {
     if (newTokens.access_token) {
       this.syncRepo.updateAccessToken(
         userId,
         newTokens.access_token,
         newTokens.expiry_date ? new Date(newTokens.expiry_date).toISOString() : '',
+        connectionGeneration,
       );
     }
   }
@@ -148,15 +159,23 @@ export class GoogleOAuthService {
     userId: number,
     refreshToken: string,
     storedAccessToken: string | null | undefined,
+    connectionGeneration: number,
   ): Promise<OAuth2Client> {
-    const lockKey = `gcal:refresh:${userId}`;
+    const lockKey = `gcal:refresh:${userId}:${connectionGeneration}`;
     const lockVal = crypto.randomUUID();
     const acquired = await redis.set(lockKey, lockVal, 'NX', 'EX', 30);
+    if (this.syncRepo.getConnectionGeneration(userId) !== connectionGeneration) {
+      if (acquired) await this.releaseRefreshLock(redis, lockKey, lockVal, userId);
+      throw new Error('Google connection changed while acquiring token refresh lock');
+    }
 
     if (!acquired) {
       // Another process holds the lock — wait for them to finish refreshing
       await this.waitForLockRelease(redis, lockKey);
       // Re-read potentially-refreshed state from DB
+      if (this.syncRepo.getConnectionGeneration(userId) !== connectionGeneration) {
+        throw new Error('Google connection changed while waiting for token refresh');
+      }
       const freshState = this.syncRepo.getSyncState(userId);
       client.setCredentials({
         refresh_token: refreshToken,
@@ -174,15 +193,35 @@ export class GoogleOAuthService {
 
     client.once('tokens', async (newTokens) => {
       try {
-        this.persistAccessToken(userId, newTokens);
-        const current = await redis.get(lockKey);
-        if (current === lockVal) await redis.del(lockKey);
+        this.persistAccessToken(userId, newTokens, connectionGeneration);
       } catch (err) {
-        syncLogger.warn({ err, userId }, 'Failed to release Redis lock after token refresh');
+        syncLogger.warn({ err, userId }, 'Failed to persist Google token refresh');
+      } finally {
+        await this.releaseRefreshLock(redis, lockKey, lockVal, userId);
       }
     });
 
     return client;
+  }
+
+  /** Every release compares the lease atomically; a minimal adapter keeps its bounded TTL. */
+  private async releaseRefreshLock(
+    redis: RedisLockClient,
+    lockKey: string,
+    lockVal: string,
+    userId: number,
+  ): Promise<void> {
+    if (!redis.eval) return;
+    try {
+      await redis.eval(
+        "if redis.call('GET', KEYS[1]) == ARGV[1] then return redis.call('DEL', KEYS[1]) end return 0",
+        1,
+        lockKey,
+        lockVal,
+      );
+    } catch (err) {
+      syncLogger.warn({ err, userId }, 'Failed to release Google refresh lease; bounded TTL remains');
+    }
   }
 
   private async waitForLockRelease(redis: RedisLockClient, lockKey: string): Promise<void> {

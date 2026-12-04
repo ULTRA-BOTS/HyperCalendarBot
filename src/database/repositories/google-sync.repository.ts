@@ -31,23 +31,40 @@ export class GoogleSyncRepository {
       .run(userId, scopes);
   }
 
-  updateAccessToken(userId: number, accessToken: string, expiresAt: string): void {
+  /** Credential instance, independent of access-token refresh and the disposable sync-state row. */
+  getConnectionGeneration(userId: number): number | null {
+    return (
+      this.db
+        .query<{ generation: number }, [number]>(
+          'SELECT google_connection_generation AS generation FROM users WHERE telegram_id = ?',
+        )
+        .get(userId)?.generation ?? null
+    );
+  }
+
+  updateAccessToken(userId: number, accessToken: string, expiresAt: string, connectionGeneration?: number): void {
     this.db
       .prepare(`
       UPDATE google_sync_state
       SET access_token = ?, expires_at = ?, updated_at = datetime('now')
-      WHERE user_id = ?
+      WHERE user_id = ? AND (? IS NULL OR EXISTS (
+        SELECT 1 FROM users WHERE telegram_id = google_sync_state.user_id AND google_connection_generation = ?
+      ))
     `)
-      .run(accessToken, expiresAt, userId);
+      .run(accessToken, expiresAt, userId, connectionGeneration ?? null, connectionGeneration ?? null);
   }
 
-  markRevoked(userId: number): void {
-    this.db
-      .prepare(`
+  markRevoked(userId: number, connectionGeneration?: number): boolean {
+    return (
+      this.db
+        .prepare(`
       UPDATE google_sync_state SET status = 'revoked', updated_at = datetime('now')
-      WHERE user_id = ?
+      WHERE user_id = ? AND (? IS NULL OR EXISTS (
+        SELECT 1 FROM users WHERE telegram_id = google_sync_state.user_id AND google_connection_generation = ?
+      ))
     `)
-      .run(userId);
+        .run(userId, connectionGeneration ?? null, connectionGeneration ?? null).changes > 0
+    );
   }
 
   deleteSyncState(userId: number): void {
@@ -99,6 +116,18 @@ export class GoogleSyncRepository {
       .get(userId, jobId);
   }
 
+  findPushReconciliation(userId: number, jobId: string, observationJson: string): SyncLogEntry | null {
+    return this.db
+      .query<SyncLogEntry, [number, string, string]>(`SELECT * FROM sync_log WHERE user_id = ?
+      AND CASE WHEN json_valid(details) THEN
+        json_extract(details, '$.kind') = 'google_push_reconciliation'
+        AND json_extract(details, '$.jobId') = ?
+        AND json_extract(details, '$.resolvedAt') IS NULL
+        AND details = ?
+      ELSE 0 END ORDER BY id DESC LIMIT 1`)
+      .get(userId, jobId, observationJson);
+  }
+
   resolvePushFailure(id: number): void {
     this.db
       .prepare(`UPDATE sync_log SET details = json_set(details, '$.resolvedAt', datetime('now'))
@@ -111,9 +140,11 @@ export class GoogleSyncRepository {
     this.db
       .prepare(`DELETE FROM sync_log WHERE created_at < datetime('now', '-' || ? || ' days')
       AND NOT CASE WHEN json_valid(details) THEN COALESCE(
-        json_extract(details, '$.kind') = 'push_failed'
-        AND json_extract(details, '$.resolvedAt') IS NULL
-        AND json_extract(details, '$.superseded') = 0, 0)
+        json_extract(details, '$.resolvedAt') IS NULL AND (
+          (json_extract(details, '$.kind') = 'push_failed' AND json_extract(details, '$.superseded') = 0)
+          OR (json_extract(details, '$.kind') IN ('google_push_ack', 'google_push_reconciliation')
+            AND json_extract(details, '$.requiresReconciliation') = 1)
+        ), 0)
       ELSE 0 END`)
       .run(daysOld);
   }

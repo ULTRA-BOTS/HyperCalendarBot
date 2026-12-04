@@ -28,12 +28,13 @@ export function createSummarizerRedis(redis: Pick<Bun.RedisClient, 'get' | 'set'
 }
 
 /** Lock client of GoogleOAuthService; prevents concurrent token refreshes (SET key value EX seconds NX). */
-export function createOAuthRedisLock(redis: Pick<Bun.RedisClient, 'set' | 'get' | 'del'>) {
+export function createOAuthRedisLock(redis: Pick<Bun.RedisClient, 'set' | 'get' | 'send'>) {
   return {
     set: (key: string, value: string, mode: 'NX', expMode: 'EX', seconds: number) =>
       redis.set(key, value, expMode, String(seconds), mode),
     get: (key: string) => redis.get(key),
-    del: (key: string) => redis.del(key),
+    eval: (script: string, keyCount: number, ...args: string[]) =>
+      redis.send('EVAL', [script, String(keyCount), ...args]),
   };
 }
 

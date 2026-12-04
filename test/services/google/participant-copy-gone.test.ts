@@ -165,7 +165,7 @@ describe('participant push when the Google copy is gone', () => {
           source: 'google_sync',
         });
 
-        await service.pushParticipantEvent(api, PARTICIPANT, eventId, action);
+        await service.pushParticipantEvent(api, PARTICIPANT, eventId, action, { connectionGeneration: 0 });
 
         expect(editProposalRepo.findById(proposal.id)?.status).toBe('rejected');
 
@@ -193,10 +193,10 @@ describe('participant push when the Google copy is gone', () => {
 
       test('pushes queued before that decline do not put the copy back', async () => {
         getEvent.mockImplementation(() => Promise.resolve({ id: DEAD_COPY, status: 'cancelled' }));
-        await service.pushParticipantEvent(api, PARTICIPANT, eventId, action);
+        await service.pushParticipantEvent(api, PARTICIPANT, eventId, action, { connectionGeneration: 0 });
 
-        await service.pushParticipantEvent(api, PARTICIPANT, eventId, 'update');
-        await service.pushParticipantEvent(api, PARTICIPANT, eventId, 'create');
+        await service.pushParticipantEvent(api, PARTICIPANT, eventId, 'update', { connectionGeneration: 0 });
+        await service.pushParticipantEvent(api, PARTICIPANT, eventId, 'create', { connectionGeneration: 0 });
 
         expect(insertEvent).not.toHaveBeenCalled();
         expect(participantSyncRepo.getByUserAndEvent(PARTICIPANT, eventId)).toBeNull();
@@ -207,7 +207,7 @@ describe('participant push when the Google copy is gone', () => {
       test('a copy Google no longer knows is recreated while the participant still attends', async () => {
         getEvent.mockImplementation(() => Promise.reject(httpError(status)));
 
-        await service.pushParticipantEvent(api, PARTICIPANT, eventId, action);
+        await service.pushParticipantEvent(api, PARTICIPANT, eventId, action, { connectionGeneration: 0 });
 
         expect(insertEvent).toHaveBeenCalledTimes(1);
         const [calendarId, body] = insertEvent.mock.calls[0]!;
@@ -241,7 +241,7 @@ describe('participant push when the Google copy is gone', () => {
         updateEvent.mockImplementation((_calendarId, googleEventId) =>
           Promise.resolve({ id: googleEventId, etag: '"edited"' }),
         );
-        await service.pushParticipantEvent(api, PARTICIPANT, eventId, 'update');
+        await service.pushParticipantEvent(api, PARTICIPANT, eventId, 'update', { connectionGeneration: 0 });
         expect(updateEvent.mock.calls.at(-1)?.[1]).toBe(FRESH_COPY);
         expect(insertEvent).toHaveBeenCalledTimes(1);
       });
@@ -249,7 +249,7 @@ describe('participant push when the Google copy is gone', () => {
       test('a participant who already declined is unlinked, never probed or recreated', async () => {
         participantRepo.updateStatus(eventId, PARTICIPANT, 'declined');
 
-        await service.pushParticipantEvent(api, PARTICIPANT, eventId, action);
+        await service.pushParticipantEvent(api, PARTICIPANT, eventId, action, { connectionGeneration: 0 });
 
         expect(getEvent).not.toHaveBeenCalled();
         expect(insertEvent).not.toHaveBeenCalled();
@@ -274,7 +274,9 @@ describe('participant push when the Google copy is gone', () => {
       test('a copy Google still shows as live contradicts the error and fails the job for a retry', async () => {
         getEvent.mockImplementation(() => Promise.resolve({ id: DEAD_COPY, status: 'confirmed' }));
 
-        await expect(service.pushParticipantEvent(api, PARTICIPANT, eventId, action)).rejects.toMatchObject({
+        await expect(
+          service.pushParticipantEvent(api, PARTICIPANT, eventId, action, { connectionGeneration: 0 }),
+        ).rejects.toMatchObject({
           code: status,
         });
 
@@ -284,7 +286,9 @@ describe('participant push when the Google copy is gone', () => {
       test('a probe that fails for another reason fails the job for a retry', async () => {
         getEvent.mockImplementation(() => Promise.reject(timeoutError()));
 
-        await expect(service.pushParticipantEvent(api, PARTICIPANT, eventId, action)).rejects.toMatchObject({
+        await expect(
+          service.pushParticipantEvent(api, PARTICIPANT, eventId, action, { connectionGeneration: 0 }),
+        ).rejects.toMatchObject({
           code: 'TimeoutError',
         });
 
@@ -295,7 +299,7 @@ describe('participant push when the Google copy is gone', () => {
     test('a group member without an RSVP row still attends, so a copy Google no longer knows is recreated', async () => {
       participantRepo.delete(eventId, PARTICIPANT);
 
-      await service.pushParticipantEvent(api, PARTICIPANT, eventId, action);
+      await service.pushParticipantEvent(api, PARTICIPANT, eventId, action, { connectionGeneration: 0 });
 
       expect(insertEvent).toHaveBeenCalledTimes(1);
       expect(participantSyncRepo.getByUserAndEvent(PARTICIPANT, eventId)?.google_event_id).toBe(FRESH_COPY);
@@ -306,7 +310,7 @@ describe('participant push when the Google copy is gone', () => {
       participantRepo.delete(eventId, PARTICIPANT);
       getEvent.mockImplementation(() => Promise.resolve({ id: DEAD_COPY, status: 'cancelled' }));
 
-      await service.pushParticipantEvent(api, PARTICIPANT, eventId, action);
+      await service.pushParticipantEvent(api, PARTICIPANT, eventId, action, { connectionGeneration: 0 });
 
       expect(insertEvent).not.toHaveBeenCalled();
       expect(participantSyncRepo.getByUserAndEvent(PARTICIPANT, eventId)).toBeNull();
@@ -318,7 +322,9 @@ describe('participant push when the Google copy is gone', () => {
     test.each([500, 503, 403])('HTTP %i still fails the job and keeps the link row for the retry', async (status) => {
       updateEvent.mockImplementation(() => Promise.reject(httpError(status)));
 
-      await expect(service.pushParticipantEvent(api, PARTICIPANT, eventId, action)).rejects.toMatchObject({
+      await expect(
+        service.pushParticipantEvent(api, PARTICIPANT, eventId, action, { connectionGeneration: 0 }),
+      ).rejects.toMatchObject({
         code: status,
       });
 
@@ -329,7 +335,9 @@ describe('participant push when the Google copy is gone', () => {
     test('a timeout still fails the job and keeps the link row for the retry', async () => {
       updateEvent.mockImplementation(() => Promise.reject(timeoutError()));
 
-      await expect(service.pushParticipantEvent(api, PARTICIPANT, eventId, action)).rejects.toMatchObject({
+      await expect(
+        service.pushParticipantEvent(api, PARTICIPANT, eventId, action, { connectionGeneration: 0 }),
+      ).rejects.toMatchObject({
         code: 'TimeoutError',
       });
 
@@ -348,7 +356,9 @@ describe('participant push when the Google copy is gone', () => {
         participantSyncRepo,
       );
 
-      await expect(bare.pushParticipantEvent(api, PARTICIPANT, eventId, action)).rejects.toMatchObject({
+      await expect(
+        bare.pushParticipantEvent(api, PARTICIPANT, eventId, action, { connectionGeneration: 0 }),
+      ).rejects.toMatchObject({
         cause: { code: 404 },
       });
 

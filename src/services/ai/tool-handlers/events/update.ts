@@ -9,7 +9,7 @@ import { logger } from '../../../../utils/logger.ts';
 import type { AgentContext, ToolResult } from '../../types.ts';
 import { checkSecretaryAccess } from '../secretary-access.ts';
 import { resolveScope } from '../shared.ts';
-import { pushEventToUsers } from './google-push.ts';
+import { type CapturedGooglePush, executeCapturedGooglePushes, type ParticipantPush } from './google-push.ts';
 import { enqueueGroupNotifications } from './group-notifications.ts';
 import { eventToSummary, locationParts, recordChangedDay, timeParts } from './presentation.ts';
 import { GROUP_CONTEXT_REQUIRED, notApplied } from './results.ts';
@@ -56,49 +56,41 @@ function acceptedParticipantIds(participants: EventParticipant[], ownerId: numbe
   return participants.filter((p) => p.status === 'accepted' && p.user_id !== ownerId).map((p) => p.user_id);
 }
 
-/**
- * Google Calendar pushes for an edited event: the owner's own calendar (personal scope), every
- * accepted participant, and in group scope every active member.
- * Group events are pushed to every active member by default; a declined RSVP ("Not going") is the
- * opt-out, so members who explicitly declined are skipped — otherwise an edit would re-create the
- * event they removed from their calendar. Members with no RSVP row are undecided, not declined, so
- * they still receive it.
- */
-async function pushUpdateToGoogle(
+/** Capture the full audience and every account before notifications or any queue call can yield. */
+function captureGoogleUpdates(
   ctx: AgentContext,
   scope: Scope,
   userId: number,
   updated: CalendarEvent,
   participants: EventParticipant[],
-): Promise<void> {
-  if (scope !== 'group' && ctx.google?.schedulePush) {
-    try {
-      await ctx.google.schedulePush(userId, updated.id, 'update');
-    } catch (err) {
-      logger.error({ err }, 'schedulePush failed');
+): CapturedGooglePush[] {
+  const captured: CapturedGooglePush[] = [];
+  const add = (push: ParticipantPush | undefined, targetUserId: number, kind: CapturedGooglePush['kind']): void => {
+    if (!push) return;
+    const generation = ctx.google?.getConnectionGeneration?.(targetUserId);
+    if (generation === null) return;
+    captured.push({
+      userId: targetUserId,
+      kind,
+      push:
+        generation === undefined
+          ? () => push(targetUserId, updated.id, 'update')
+          : () => push(targetUserId, updated.id, 'update', { connectionGeneration: generation }),
+    });
+  };
+  if (scope !== 'group') add(ctx.google?.schedulePush, userId, 'owner');
+  for (const id of acceptedParticipantIds(participants, userId))
+    add(ctx.google?.scheduleParticipantPush, id, 'participant');
+  if (scope === 'group' && ctx.group) {
+    // Group members with no RSVP still receive a copy; an explicit decline remains their opt-out.
+    const declined = new Set(participants.filter((p) => p.status === 'declined').map((p) => p.user_id));
+    for (const member of ctx.group.groupMemberRepo.getActiveMembers(ctx.groupChatId!)) {
+      if (member.user_id !== ctx.user.telegram_id && !declined.has(member.user_id)) {
+        add(ctx.google?.scheduleParticipantPush, member.user_id, 'group');
+      }
     }
   }
-  const push = ctx.google?.scheduleParticipantPush;
-  if (!push) return;
-  const acceptedIds = acceptedParticipantIds(participants, userId);
-  if (acceptedIds.length > 0) {
-    await pushEventToUsers(
-      push,
-      acceptedIds,
-      updated.id,
-      'update',
-      'scheduleParticipantPush failed',
-      'participantUserId',
-    );
-  }
-  if (scope === 'group' && ctx.group) {
-    const declined = new Set(participants.filter((p) => p.status === 'declined').map((p) => p.user_id));
-    const memberIds = ctx.group.groupMemberRepo
-      .getActiveMembers(ctx.groupChatId!)
-      .filter((m) => m.user_id !== ctx.user.telegram_id && !declined.has(m.user_id))
-      .map((m) => m.user_id);
-    await pushEventToUsers(push, memberIds, updated.id, 'update', 'scheduleParticipantPush group failed', 'userId');
-  }
+  return captured;
 }
 
 /** Re-render the invitation cards, then (for a new concrete location) verify it in the background. */
@@ -154,10 +146,11 @@ export async function handleUpdateEvent(ctx: AgentContext, input: UpdateEventInp
 
   const parts = updatedEventParts(ctx, updated);
 
-  const groupNotificationsQueued = scope === 'group' ? await enqueueGroupNotifications(ctx, updated, 'updated') : 0;
-  // Fetch participants once — used for the accepted-push, the declined-skip, and the hint
+  // The target plan belongs to this edit, before group notifications or the first queue await.
   const participants = ctx.participantRepo ? ctx.participantRepo.getByEvent(eventId) : [];
-  await pushUpdateToGoogle(ctx, scope, userId, updated, participants);
+  const googleUpdates = captureGoogleUpdates(ctx, scope, userId, updated, participants);
+  const groupNotificationsQueued = scope === 'group' ? await enqueueGroupNotifications(ctx, updated, 'updated') : 0;
+  await executeCapturedGooglePushes(googleUpdates, updated.id, 'Google update enqueue failed');
 
   const acceptedCount = acceptedParticipantIds(participants, userId).length;
   let output = t(ctx.user.language).aiTools.events.eventUpdated(parts.join(', '));

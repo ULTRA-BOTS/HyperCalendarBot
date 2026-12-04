@@ -20,9 +20,9 @@ export interface EventListResult {
 }
 
 /**
- * Google's definitive answer that an event does not exist (any more): HTTP 404 or 410. googleapis
- * puts the HTTP status in a numeric `code`; a timeout or a dropped connection has a string code and
- * says nothing about the event.
+ * Classifies Google's HTTP 404/410 statuses. A 404 can also mean the calendar is inaccessible,
+ * so it is not by itself proof of deletion. Callers must interpret the status for their operation.
+ * googleapis uses a numeric `code`; a transport failure with a string code says nothing about absence.
  */
 export function googleGoneStatus(err: unknown): 404 | 410 | null {
   if (typeof err !== 'object' || err === null || !('code' in err)) return null;

@@ -7,6 +7,7 @@ import { EditProposalRepository } from '../../../src/database/repositories/edit-
 import { EventRepository } from '../../../src/database/repositories/event.repository.ts';
 import { EventReminderRepository } from '../../../src/database/repositories/event-reminder.repository.ts';
 import { GoogleCalendarRepository } from '../../../src/database/repositories/google-calendar.repository.ts';
+import { GooglePushRepository } from '../../../src/database/repositories/google-push.repository.ts';
 import { GoogleSyncRepository } from '../../../src/database/repositories/google-sync.repository.ts';
 import { InvitationRepository } from '../../../src/database/repositories/invitation.repository.ts';
 import { NotificationPreferencesRepository } from '../../../src/database/repositories/notification-preferences.repository.ts';
@@ -82,6 +83,8 @@ describe('organizer delete removes the participant Google copy', () => {
     jobs = [];
     queue = recordingQueue(jobs);
     const notifier = new EventChangeNotifier({
+      googlePushRepo: new GooglePushRepository(db),
+      syncRepo,
       eventRepo,
       participantRepo,
       editProposalRepo: new EditProposalRepository(db),
@@ -115,7 +118,25 @@ describe('organizer delete removes the participant Google copy', () => {
 
   async function runParticipantJobs(api: GoogleCalendarApi): Promise<void> {
     for (const job of jobs.filter((j) => j.type === 'push-participant-event')) {
-      await syncService.pushParticipantEvent(api, job.userId, job.eventId!, job.action!, undefined, job);
+      if (job.connectionGeneration === undefined || job.eventId === undefined || job.action === undefined) {
+        throw new Error('Scheduled participant job lacks its execution context');
+      }
+      if (job.googleEventId !== undefined && job.calendarId === undefined) {
+        throw new Error('Scheduled participant target lacks its calendar');
+      }
+      await syncService.pushParticipantEvent(
+        api,
+        job.userId,
+        job.eventId,
+        job.action,
+        job.googleEventId !== undefined && job.calendarId !== undefined
+          ? {
+              connectionGeneration: job.connectionGeneration,
+              googleEventId: job.googleEventId,
+              calendarId: job.calendarId,
+            }
+          : { connectionGeneration: job.connectionGeneration },
+      );
     }
   }
 

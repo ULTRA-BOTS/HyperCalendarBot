@@ -85,3 +85,50 @@ test('Accept and Reject tapped in the same turn: only the first settles the prop
   expect(sendMessage).not.toHaveBeenCalledWith(200, expect.stringMatching(/reject/i));
   expect(reject.editText).not.toHaveBeenCalled();
 });
+
+test('Google proposal rejection carries the generation read before callback awaits', async () => {
+  let generation = 4;
+  let stored: EditProposal = {
+    ...makeProposal('pending'),
+    source: 'google_sync',
+    changes: JSON.stringify([{ field: 'title', oldValue: 'Old', newValue: 'New' }]),
+  };
+  const enqueueSyncJob = mock(async (_job: { connectionGeneration: number }) => {});
+  const dispatch: CallbackDispatch = new Map();
+  registerProposalRoutes(dispatch, {
+    eventService: stub<EventService>({
+      getEventOwnerId: () => OWNER.telegram_id,
+      getEventIncludingSoftDeleted: () => null,
+    }),
+    editValueScene: stub({}),
+    holidayService: stub({}),
+    prefsService: stub({}),
+    opts: {
+      editProposalDeps: {
+        editProposalRepo: stub({
+          findById: () => stored,
+          updateStatus: (_id: number, status: EditProposalStatus) => {
+            stored = { ...stored, status };
+            return true;
+          },
+        }),
+        getGoogleConnectionGeneration: () => generation,
+        enqueueSyncJob,
+        sendMessage: async () => {},
+      },
+    },
+  });
+  const handler = dispatch.get(CB.EDIT_PROPOSAL)!;
+  const context = makeCtx(`${CB.EDIT_PROPOSAL}:reject:7`);
+  const pending = handler(context, '', [CB.EDIT_PROPOSAL, 'reject', '7'], OWNER, context.data ?? '');
+  generation = 5; // The successful ownership lookup has returned, but the callback has yielded.
+  await pending;
+  expect(stored.status).toBe('rejected');
+  expect(enqueueSyncJob).toHaveBeenCalledWith({
+    type: 'push-participant-event',
+    userId: 200,
+    eventId: 3,
+    action: 'update',
+    connectionGeneration: 4,
+  });
+});

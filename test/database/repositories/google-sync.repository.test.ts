@@ -19,6 +19,7 @@ describe('GoogleSyncRepository', () => {
       country_code TEXT,
       google_refresh_token_enc TEXT,
       google_calendar_id TEXT,
+      google_connection_generation INTEGER NOT NULL DEFAULT 0,
       onboarding_completed INTEGER NOT NULL DEFAULT 0,
       created_at TEXT NOT NULL DEFAULT (datetime('now')),
       updated_at TEXT NOT NULL DEFAULT (datetime('now'))

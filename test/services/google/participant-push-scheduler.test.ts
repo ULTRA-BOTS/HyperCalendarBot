@@ -1,6 +1,8 @@
 import { beforeEach, describe, expect, mock, test } from 'bun:test';
+import type { GoogleSyncRepository } from '../../../src/database/repositories/google-sync.repository.ts';
 import type { GoogleSyncState } from '../../../src/database/types.ts';
 import { mockBullmq } from '../../helpers/mock-bullmq.ts';
+import { partialOf } from '../ai/partial-stubs.ts';
 
 // ─── BullMQ mock ───────────────────────────────────────────────────────────────
 
@@ -25,7 +27,10 @@ const mockGetByUserAndEvent = mock((): { google_event_id: string | null } | null
 const mockUpdateSyncFields = mock(() => {});
 
 function makeDeps() {
-  const syncRepo = { getSyncState: mockGetSyncState } as never;
+  const syncRepo = partialOf<GoogleSyncRepository>('syncRepo', {
+    getSyncState: mockGetSyncState,
+    getConnectionGeneration: () => 0,
+  });
   const participantSyncRepo = {
     upsert: mockUpsert,
     getByUserAndEvent: mockGetByUserAndEvent,

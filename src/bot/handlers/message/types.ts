@@ -1,3 +1,4 @@
+import type { GooglePushScheduleOptions } from '../../../services/google/push-scheduler.ts';
 // src/bot/handlers/message/types.ts
 // Dependency bag of the message handler and the scene storage view it needs.
 
@@ -90,16 +91,18 @@ export interface MessageHandlerDeps {
     setLanguage(userId: number, lang: string): void;
   };
   googleCalendarRepo?: GoogleCalendarRepository;
+  googleConnectionGeneration?: (userId: number) => number | null;
   googleSchedulePush?: (
     userId: number,
     eventId: number,
     action: 'create' | 'update' | 'delete',
-    opts?: { googleEventId?: string },
+    opts?: GooglePushScheduleOptions,
   ) => Promise<void>;
   googleScheduleParticipantPush?: (
     participantUserId: number,
     eventId: number,
     action: 'create' | 'update' | 'delete',
+    opts?: GooglePushScheduleOptions,
   ) => Promise<void>;
   deepLinkService?: DeepLinkService;
   sceneStorage: SceneStorage;

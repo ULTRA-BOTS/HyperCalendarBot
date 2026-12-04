@@ -1,3 +1,4 @@
+import type { GooglePushScheduleOptions } from '../services/google/push-scheduler.ts';
 // src/bot/index.ts
 
 import { Bot, InlineKeyboard } from 'gramio';
@@ -130,12 +131,13 @@ export interface GoogleBotDeps {
     userId: number,
     eventId: number,
     action: 'create' | 'update' | 'delete',
-    opts?: { googleEventId?: string },
+    opts?: GooglePushScheduleOptions,
   ) => Promise<void>;
   scheduleParticipantPush?: (
     participantUserId: number,
     eventId: number,
     action: 'create' | 'update' | 'delete',
+    opts?: GooglePushScheduleOptions,
   ) => Promise<void>;
   triggerSync?: (userId: number) => Promise<void>;
 }
@@ -354,6 +356,7 @@ export function createBot(token: string, db: DatabaseService, aiConfig: AgentCon
     googleCalendarRepo: googleDeps?.calendarRepo,
     googleSchedulePush,
     googleScheduleParticipantPush: googleDeps?.scheduleParticipantPush,
+    googleConnectionGeneration: (userId) => db.googleSync.getConnectionGeneration(userId),
     deepLinkService,
     sceneStorage: scopedStorage,
     botUsername: env.BOT_USERNAME,
@@ -702,6 +705,7 @@ export function createBot(token: string, db: DatabaseService, aiConfig: AgentCon
         },
         editProposalDeps: {
           editProposalRepo: db.editProposals,
+          getGoogleConnectionGeneration: (userId) => db.googleSync.getConnectionGeneration(userId),
           sendMessage: async (chatId: number, text: string, options?: { parse_mode: ParseMode }) => {
             await bot.api.sendMessage({
               chat_id: chatId,
@@ -715,6 +719,7 @@ export function createBot(token: string, db: DatabaseService, aiConfig: AgentCon
                   job.userId,
                   job.eventId,
                   job.action as 'create' | 'update' | 'delete',
+                  { connectionGeneration: job.connectionGeneration },
                 );
               }
             : undefined,

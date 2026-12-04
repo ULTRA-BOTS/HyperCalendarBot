@@ -7,6 +7,7 @@ import { EditProposalRepository } from '../../../src/database/repositories/edit-
 import { EventRepository } from '../../../src/database/repositories/event.repository.ts';
 import { EventReminderRepository } from '../../../src/database/repositories/event-reminder.repository.ts';
 import { GoogleCalendarRepository } from '../../../src/database/repositories/google-calendar.repository.ts';
+import { GooglePushRepository } from '../../../src/database/repositories/google-push.repository.ts';
 import { GoogleSyncRepository } from '../../../src/database/repositories/google-sync.repository.ts';
 import { InvitationRepository } from '../../../src/database/repositories/invitation.repository.ts';
 import { NotificationPreferencesRepository } from '../../../src/database/repositories/notification-preferences.repository.ts';
@@ -76,6 +77,8 @@ describe('linked Google copies return human edits', () => {
     };
     const invitationRepo = new InvitationRepository(db);
     const changeNotifier = new EventChangeNotifier({
+      googlePushRepo: new GooglePushRepository(db),
+      syncRepo: sync,
       eventRepo: events,
       participantRepo: participants,
       editProposalRepo: proposals,

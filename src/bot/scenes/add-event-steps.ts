@@ -325,6 +325,8 @@ async function persistDraft(rt: AddEventRuntime, deps: AddEventDeps, title: stri
     recurrence_rule: recurrenceRule ?? undefined,
     ...(state.groupId ? { owner_type: 'group' as const, group_id: state.groupId, created_by: user.telegram_id } : {}),
   });
+  // Schedulers capture the original account before scene persistence can yield to a reconnect.
+  notifyEventCreated(deps, user, event);
   await rt.update({ createdEventId: event.id }, { step: undefined });
   deps.actionLogRepo?.insert({
     user_id: user.telegram_id,
@@ -336,7 +338,6 @@ async function persistDraft(rt: AddEventRuntime, deps: AddEventDeps, title: stri
     target_event_id: event.id,
     metadata: JSON.stringify({ startAt, endAt, recurrenceRule }),
   });
-  notifyEventCreated(deps, user, event);
   return event.id;
 }
 

@@ -5,7 +5,9 @@ import { type Lang, t } from '../../config/constants.ts';
 import { GOOGLE_CALENDAR_WEBHOOK_PATH, publicUrl } from '../../config/public-url.ts';
 import type { EventRepository } from '../../database/repositories/event.repository.ts';
 import type { GoogleCalendarRepository } from '../../database/repositories/google-calendar.repository.ts';
+import { GooglePushRepository, type GooglePushSnapshot } from '../../database/repositories/google-push.repository.ts';
 import type { GoogleSyncRepository } from '../../database/repositories/google-sync.repository.ts';
+import { ParticipantRepository } from '../../database/repositories/participant.repository.ts';
 import type { ParticipantGoogleSyncRepository } from '../../database/repositories/participant-google-sync.repository.ts';
 import type { CalendarEvent, ParticipantGoogleSync } from '../../database/types.ts';
 import { storedInstantMs } from '../../utils/date.ts';
@@ -34,12 +36,16 @@ import {
   handleParticipantDelete,
   type ParticipantHandlerDeps,
 } from './participant-change-handler.ts';
+import type { GooglePushScheduleOptions } from './push-scheduler.ts';
 
 /** Side effect to run after the pull's transaction committed; null when nothing is to be sent. */
 type PendingNotification = (() => Promise<void>) | null;
 
 /** How a Google copy of a bot event got linked: inserted now, or found by its marker (made by an earlier attempt). */
 type CopyOrigin = 'inserted' | 'adopted_by_marker';
+/** External completion and the state of the current local revision are separate facts. */
+export type GooglePushDisposition = 'confirmed' | 'newer_local_change' | 'retained_for_reconciliation' | 'skipped';
+type CopyDisposition = Exclude<GooglePushDisposition, 'skipped'>;
 
 /** A Google copy of a bot event whose id is known, with the way it was reached. */
 interface LinkedCopy {
@@ -50,9 +56,17 @@ interface LinkedCopy {
   duplicates: number;
 }
 
+interface ParticipantPushSnapshot {
+  userId: number;
+  eventId: number;
+  connectionGeneration: number;
+  link: ParticipantGoogleSync | null;
+}
+
 /** A participant's linked Google copy about to be updated. */
 interface ParticipantCopy {
   link: ParticipantGoogleSync;
+  snapshot: ParticipantPushSnapshot;
   calendarId: string;
   googleEventId: string;
   gEvent: GoogleEvent;
@@ -121,6 +135,22 @@ function eventIsOver(event: CalendarEvent): boolean {
     ? storedInstantMs(event.end_at)
     : storedInstantMs(event.start_at) + (event.all_day ? DAY_MS : 0);
   return endMs < Date.now();
+}
+
+function participantAcknowledgementOutcome(
+  sameConnection: boolean,
+  eventExists: boolean,
+  participationCurrent: boolean,
+): string {
+  if (!sameConnection) return 'connection_changed';
+  if (!eventExists) return 'deleted';
+  return participationCurrent ? 'binding_changed' : 'participation_changed';
+}
+
+function ownerDeletionLocalState(observed: GooglePushSnapshot | null): string {
+  if (!observed) return 'missing';
+  if (observed.is_deleted) return 'soft_deleted';
+  return observed.is_cancelled ? 'cancelled' : 'not_pending';
 }
 
 /** The calendar day an instant falls on in a time zone, as `YYYY-MM-DD`. */
@@ -204,6 +234,8 @@ function reconcileLooksWrong(listedCount: number, goneCount: number, trackedCoun
 /** Equivalent timestamp spellings do not change a linked timed event's local representation. */
 export class SyncService {
   private linkedCopies: LinkedGoogleCopies;
+  private pushes: GooglePushRepository;
+  private participants: ParticipantRepository;
   constructor(
     private db: Database,
     private eventRepo: EventRepository,
@@ -216,6 +248,8 @@ export class SyncService {
     private participantHandlerDeps?: ParticipantHandlerDeps,
   ) {
     this.linkedCopies = new LinkedGoogleCopies(eventRepo, participantSyncRepo);
+    this.pushes = new GooglePushRepository(db);
+    this.participants = new ParticipantRepository(db);
   }
 
   /**
@@ -379,42 +413,155 @@ export class SyncService {
     userId: number,
     eventId: number,
     action: 'create' | 'update' | 'delete',
-  ): Promise<void> {
-    const event = this.eventRepo.findById(eventId, userId);
-    if (!event || event.sync_status !== 'pending_push') return;
+    connectionGeneration?: number,
+  ): Promise<GooglePushDisposition> {
+    const event = this.pushes.findPending(eventId, userId);
+    if (!event) {
+      return action === 'delete'
+        ? this.retainUnattemptedOwnerDeletion(userId, eventId, connectionGeneration)
+        : 'skipped';
+    }
+    if (connectionGeneration !== undefined && event.google_connection_generation !== connectionGeneration)
+      return 'skipped';
 
     const calendarId = event.google_calendar_id ?? 'primary';
 
-    if (action === 'delete') {
-      if (event.google_event_id) {
-        await api.deleteEvent(calendarId, event.google_event_id);
-      }
-      this.eventRepo.remove(eventId, userId);
-      this.logPush(userId, eventId, 'delete', event.google_event_id ?? undefined);
-      return;
-    }
+    if (action === 'delete') return this.deleteOwnerCopy(api, event);
 
     if (event.google_event_id) {
       const updated = await api.updateEvent(calendarId, event.google_event_id, localToGoogle(event));
-      this.eventRepo.updateSyncFields(eventId, {
-        google_etag: updated.etag ?? undefined,
-        sync_status: 'synced',
-        last_synced_at: new Date().toISOString(),
-      });
-      this.logPush(userId, eventId, 'update', event.google_event_id);
-      return;
+      return this.acknowledgeOwnerPush(event, { id: event.google_event_id, etag: updated.etag ?? undefined }, 'update');
     }
 
-    await this.ensureCopy(api, calendarId, eventId, localToGoogle(event), (copy) => {
-      this.eventRepo.updateSyncFields(eventId, {
-        google_event_id: copy.id,
-        google_etag: copy.etag ?? undefined,
-        sync_status: 'synced',
-        last_synced_at: new Date().toISOString(),
-      });
-      const duplicates = copy.duplicates > 0 ? { duplicates: copy.duplicates } : {};
-      this.logPush(userId, eventId, 'create', copy.id, JSON.stringify({ via: copy.origin, ...duplicates }));
+    return this.ensureCopy(
+      api,
+      calendarId,
+      eventId,
+      localToGoogle(event),
+      (copy) => {
+        const duplicates = copy.duplicates > 0 ? { duplicates: copy.duplicates } : {};
+        return this.acknowledgeOwnerPush(event, copy, 'create', { via: copy.origin, ...duplicates });
+      },
+      () => this.pushes.mayWrite(event),
+    );
+  }
+
+  /** Only a successful DELETE or Google's deleted (410) response confirms absence; 404 may mean lost access. */
+  private async deleteOwnerCopy(api: GoogleCalendarApi, event: GooglePushSnapshot): Promise<GooglePushDisposition> {
+    const userId = event.user_id;
+    const eventId = event.id;
+    const calendarId = event.google_calendar_id ?? 'primary';
+    const externalIdUnknown = !event.google_event_id;
+    if (event.google_event_id) {
+      try {
+        await api.deleteEvent(calendarId, event.google_event_id);
+      } catch (err) {
+        if (googleGoneStatus(err) !== 410) throw err;
+      }
+    }
+    const acknowledgement = this.pushes.acknowledgeDeletion(
+      event,
+      () => {
+        this.eventRepo.remove(eventId, userId);
+      },
+      (acknowledgement) => {
+        const details =
+          acknowledgement.outcome === 'synced' && !externalIdUnknown
+            ? undefined
+            : JSON.stringify({
+                kind: 'google_push_ack',
+                version: 1,
+                ...acknowledgement,
+                ...(externalIdUnknown
+                  ? {
+                      outcome: 'external_id_unknown',
+                      localOutcome: acknowledgement.outcome,
+                      requiresReconciliation: true,
+                    }
+                  : {}),
+                revision: event.google_push_revision,
+                bindingGeneration: event.google_binding_generation,
+                connectionGeneration: event.google_connection_generation,
+                calendarId,
+              });
+        this.logPush(userId, eventId, 'delete', event.google_event_id ?? undefined, details);
+      },
+    );
+    return externalIdUnknown || acknowledgement.requiresReconciliation ? 'retained_for_reconciliation' : 'confirmed';
+  }
+
+  /** A queued delete remains an obligation even after local deletion stopped the normal pending scan. */
+  private retainUnattemptedOwnerDeletion(
+    userId: number,
+    eventId: number,
+    connectionGeneration: number | undefined,
+  ): GooglePushDisposition {
+    return this.db
+      .transaction(() => {
+        const observed = this.pushes.getSnapshot(eventId, userId);
+        const observedGeneration =
+          observed?.google_connection_generation ?? this.syncRepo.getConnectionGeneration(userId);
+        if (connectionGeneration !== undefined && observedGeneration !== connectionGeneration) return 'skipped';
+        // This is observed evidence, not permission to compensate by looking up today's mapping.
+        // An absent generation is kept unproven for legacy direct callers; the production worker supplies it.
+        const provenConnection = connectionGeneration !== undefined && observedGeneration === connectionGeneration;
+        const observedId = provenConnection ? observed?.google_event_id : null;
+        this.logPush(
+          userId,
+          eventId,
+          'delete',
+          observedId ?? undefined,
+          JSON.stringify({
+            kind: 'google_push_ack',
+            version: 1,
+            targetKind: 'owner',
+            outcome: observedId ? 'delete_not_attempted' : 'external_id_unknown',
+            requiresReconciliation: true,
+            connectionGeneration: connectionGeneration ?? null,
+            localState: ownerDeletionLocalState(observed),
+            observedConnectionGeneration: observedGeneration,
+            ...(provenConnection && observed
+              ? {
+                  observedBindingGeneration: observed.google_binding_generation,
+                  calendarId: observed.google_calendar_id ?? 'primary',
+                  targetProvenance: 'observed_binding_on_original_connection',
+                }
+              : {}),
+          }),
+        );
+        return 'retained_for_reconciliation';
+      })
+      .immediate();
+  }
+
+  private acknowledgeOwnerPush(
+    event: GooglePushSnapshot,
+    copy: { id: string; etag?: string },
+    action: 'create' | 'update',
+    creation?: { via: CopyOrigin; duplicates?: number },
+  ): CopyDisposition {
+    const acknowledgement = this.pushes.acknowledge(event, copy, (acknowledgement) => {
+      const details =
+        acknowledgement.outcome === 'synced'
+          ? creation
+          : {
+              kind: 'google_push_ack',
+              version: 1,
+              ...acknowledgement,
+              revision: event.google_push_revision,
+              bindingGeneration: event.google_binding_generation,
+              connectionGeneration: event.google_connection_generation,
+              calendarId: event.google_calendar_id ?? 'primary',
+              previousGoogleEventId: event.google_event_id,
+              ...creation,
+            };
+      this.logPush(event.user_id, event.id, action, copy.id, details ? JSON.stringify(details) : undefined);
     });
+    return acknowledgement.requiresReconciliation
+      ? 'retained_for_reconciliation'
+      : acknowledgement.outcome === 'newer_local_change'
+        ? 'newer_local_change'
+        : 'confirmed';
   }
 
   private logPush(
@@ -435,7 +582,7 @@ export class SyncService {
   }
 
   /**
-   * Makes bot event `eventId` exist in Google exactly once and hands the copy to `onLinked`, which runs
+   * Finds or creates the Google copy of bot event `eventId` and hands it to `onLinked`, which runs
    * in one transaction (the link and the creation receipt both carry the id, or neither is written).
    * The calendar is searched for the copy before anything is inserted: an earlier attempt may have
    * created it and lost the answer (a timeout, a restart while the job ran, a failed write afterwards),
@@ -444,7 +591,7 @@ export class SyncService {
    * share one Google calendar, and each link keeps its own copy. The same check runs again inside the
    * transaction, right before the link is written, so a copy another job linked while this one was
    * awaiting Google is never linked twice (the sync worker runs one job at a time; this keeps the
-   * guarantee if that ever changes). One extra read per creation buys all of this for retries,
+   * check if that ever changes; concurrent external inserts still need a durable claim/stable id). One extra read covers retries,
    * restarts and relinking after a disconnect alike, with no state to persist before the insert. An
    * insert whose answer has no id is an error: the next attempt finds that copy.
    */
@@ -453,9 +600,11 @@ export class SyncService {
     calendarId: string,
     eventId: number,
     gEvent: GoogleEvent,
-    onLinked: (copy: LinkedCopy) => void,
-  ): Promise<void> {
+    onConfirmed: (copy: LinkedCopy) => CopyDisposition,
+    mayWrite?: () => boolean,
+  ): Promise<GooglePushDisposition> {
     const found = await api.findBotEventCopies(calendarId, eventId);
+    if (mayWrite && !mayWrite()) return 'skipped';
     const [oldest, ...newer] = found.filter((candidate) => this.isAdoptable(candidate)).sort(byCreatedThenId);
 
     let copy: LinkedCopy;
@@ -470,14 +619,18 @@ export class SyncService {
       copy = { id: created.id, etag: created.etag ?? undefined, origin: 'inserted', duplicates: 0 };
     }
 
-    this.db.transaction(() => {
+    const disposition = this.db.transaction(() => {
       if (this.isLinkedToRow(copy.id)) {
         throw new Error(`Google copy ${copy.id} of event ${eventId} was linked to another row meanwhile`);
       }
-      onLinked(copy);
+      return onConfirmed(copy);
     })();
-    const evidence = { eventId, googleEventId: copy.id, origin: copy.origin, duplicates: copy.duplicates };
-    if (copy.duplicates > 0) {
+    const evidence = { eventId, googleEventId: copy.id, origin: copy.origin, duplicates: copy.duplicates, disposition };
+    if (disposition === 'retained_for_reconciliation') {
+      syncLogger.warn(evidence, 'Google copy confirmed; original target retained for reconciliation');
+    } else if (disposition === 'newer_local_change') {
+      syncLogger.info(evidence, 'Google copy confirmed; newer local revision remains pending');
+    } else if (copy.duplicates > 0) {
       syncLogger.warn(
         evidence,
         'Google copy linked; several copies carry this bot event marker, the others are left alone',
@@ -485,6 +638,7 @@ export class SyncService {
     } else {
       syncLogger.info(evidence, 'Google copy linked');
     }
+    return disposition;
   }
 
   /** A live copy of the event itself (not an instance of a series) that no row points at yet. */
@@ -945,112 +1099,211 @@ export class SyncService {
   }
 
   /**
-   * `knownCopy` is the Google copy captured when the delete was queued: the event delete removes
-   * the participant_google_sync row before the worker runs, so the row alone cannot be trusted.
+   * `execution` always carries the original connection, with saved external IDs for a queued delete.
+   * Local deletion removes participant_google_sync before the worker runs; it is not the target authority.
    */
   async pushParticipantEvent(
     api: GoogleCalendarApi,
     participantUserId: number,
     eventId: number,
     action: 'create' | 'update' | 'delete',
+    execution: GooglePushScheduleOptions,
     participantSyncRepoOverride?: ParticipantGoogleSyncRepository,
-    knownCopy?: { googleEventId?: string; calendarId?: string | null },
-  ): Promise<void> {
+  ): Promise<GooglePushDisposition> {
     const participantSyncRepo = participantSyncRepoOverride ?? this.participantSyncRepo;
     if (!participantSyncRepo) throw new Error('participantSyncRepo required for pushParticipantEvent');
+    const snapshot: ParticipantPushSnapshot = {
+      userId: participantUserId,
+      eventId,
+      connectionGeneration: execution.connectionGeneration,
+      link: participantSyncRepo.getByUserAndEvent(participantUserId, eventId),
+    };
+    if (!this.participantTargetIsCurrent(snapshot, participantSyncRepo)) return 'skipped';
     if (action === 'delete') {
-      await this.deleteParticipantCopy(api, participantUserId, eventId, participantSyncRepo, knownCopy);
-      return;
+      return this.deleteParticipantCopy(api, snapshot, participantSyncRepo, execution);
     }
 
     const event = this.eventRepo.findByIdUnfiltered(eventId);
-    if (!event) return;
+    if (!event) return 'skipped';
+    return this.pushParticipantCopy(api, participantSyncRepo, snapshot, event, action);
+  }
 
-    const gcalId = 'primary';
+  private async pushParticipantCopy(
+    api: GoogleCalendarApi,
+    participantSyncRepo: ParticipantGoogleSyncRepository,
+    snapshot: ParticipantPushSnapshot,
+    event: NonNullable<ReturnType<EventRepository['findByIdUnfiltered']>>,
+    action: 'create' | 'update',
+  ): Promise<GooglePushDisposition> {
+    const { userId: participantUserId, eventId } = snapshot;
+    const syncRecord = snapshot.link;
+    const gcalId = syncRecord?.google_calendar_id ?? 'primary';
     const gEvent = localToGoogle(event);
-
-    const syncRecord = participantSyncRepo.getByUserAndEvent(participantUserId, eventId);
     // A push queued before the invitee declined must not give them a copy again.
     if (!syncRecord?.google_event_id && this.hasDeclined(participantUserId, eventId)) {
       syncLogger.info({ participantUserId, eventId, action }, 'Participant declined; no Google copy inserted');
-      return;
+      return 'skipped';
     }
 
     if (syncRecord?.google_event_id) {
-      const copy = { link: syncRecord, calendarId: gcalId, googleEventId: syncRecord.google_event_id, gEvent };
-      const copyUpdated = await this.updateParticipantCopy(api, participantSyncRepo, copy);
-      if (!copyUpdated) return;
-      this.syncRepo.logSync({
-        user_id: participantUserId,
-        event_id: eventId,
-        google_event_id: syncRecord.google_event_id,
-        direction: 'push',
-        action,
-        details: 'participant_sync',
-      });
+      const copy = {
+        link: syncRecord,
+        snapshot,
+        calendarId: gcalId,
+        googleEventId: syncRecord.google_event_id,
+        gEvent,
+      };
+      const outcome = await this.updateParticipantCopy(api, participantSyncRepo, copy, () =>
+        this.logPush(participantUserId, eventId, action, copy.googleEventId, 'participant_sync'),
+      );
+      if (outcome !== 'updated') return outcome === 'handled' ? 'confirmed' : outcome;
     } else {
-      await this.createParticipantCopy(api, participantSyncRepo, participantUserId, eventId, gcalId, gEvent);
+      const outcome = await this.createParticipantCopy(api, participantSyncRepo, snapshot, gcalId, gEvent);
+      if (outcome !== 'confirmed') return outcome;
     }
 
     syncLogger.info({ participantUserId, eventId, action }, 'Participant event synced to Google');
+    return 'confirmed';
   }
 
-  /** Deletes the participant's Google copy (tolerating one already gone) and drops the link row. */
+  /** Connection/target guards cover production queue calls; payload-revision CAS for participant copies is separate. */
+  private participantTargetIsCurrent(
+    snapshot: ParticipantPushSnapshot,
+    repo: ParticipantGoogleSyncRepository,
+  ): boolean {
+    if (this.syncRepo.getConnectionGeneration(snapshot.userId) !== snapshot.connectionGeneration) return false;
+    const current = repo.getByUserAndEvent(snapshot.userId, snapshot.eventId);
+    if (!snapshot.link) return current === null;
+    return (
+      !!current &&
+      current.id === snapshot.link.id &&
+      current.google_event_id === snapshot.link.google_event_id &&
+      current.google_calendar_id === snapshot.link.google_calendar_id
+    );
+  }
+
+  private acknowledgeParticipantPush(
+    snapshot: ParticipantPushSnapshot,
+    repo: ParticipantGoogleSyncRepository,
+    action: 'create' | 'update' | 'delete',
+    target: { id: string; calendarId: string },
+    apply: () => void,
+  ): CopyDisposition {
+    return this.db
+      .transaction(() => {
+        const sameConnection = this.syncRepo.getConnectionGeneration(snapshot.userId) === snapshot.connectionGeneration;
+        const mappingAlreadyRemoved =
+          action === 'delete' && repo.getByUserAndEvent(snapshot.userId, snapshot.eventId) === null;
+        const sameTarget =
+          (this.participantTargetIsCurrent(snapshot, repo) || mappingAlreadyRemoved) &&
+          (action !== 'delete' ||
+            !snapshot.link ||
+            (snapshot.link.google_event_id === target.id && snapshot.link.google_calendar_id === target.calendarId));
+        const eventExists = action === 'delete' || !!this.eventRepo.findByIdUnfiltered(snapshot.eventId);
+        const participationCurrent = action === 'delete' || !this.hasDeclined(snapshot.userId, snapshot.eventId);
+        if (sameConnection && sameTarget && eventExists && participationCurrent) {
+          apply();
+          return 'confirmed' as const;
+        }
+        this.logPush(
+          snapshot.userId,
+          snapshot.eventId,
+          action,
+          target.id,
+          JSON.stringify({
+            kind: 'google_push_ack',
+            version: 1,
+            targetKind: 'participant',
+            outcome: participantAcknowledgementOutcome(sameConnection, eventExists, participationCurrent),
+            requiresReconciliation: true,
+            connectionGeneration: snapshot.connectionGeneration,
+            calendarId: target.calendarId,
+            previousGoogleEventId: snapshot.link?.google_event_id ?? null,
+          }),
+        );
+        return 'retained_for_reconciliation' as const;
+      })
+      .immediate();
+  }
+
+  /** A captured delete addresses its saved copy, even if today's mapping points somewhere else. */
   private async deleteParticipantCopy(
     api: GoogleCalendarApi,
-    participantUserId: number,
-    eventId: number,
+    snapshot: ParticipantPushSnapshot,
     participantSyncRepo: ParticipantGoogleSyncRepository,
-    knownCopy?: { googleEventId?: string; calendarId?: string | null },
-  ): Promise<void> {
-    const syncRecord = participantSyncRepo.getByUserAndEvent(participantUserId, eventId);
-    const googleEventId = syncRecord?.google_event_id ?? knownCopy?.googleEventId;
-    if (!googleEventId) {
-      participantSyncRepo.delete(participantUserId, eventId);
-      return;
+    execution: GooglePushScheduleOptions,
+  ): Promise<GooglePushDisposition> {
+    const { userId, eventId, link } = snapshot;
+    const target =
+      execution.googleEventId !== undefined
+        ? { googleEventId: execution.googleEventId, calendarId: execution.calendarId }
+        : link?.google_event_id
+          ? { googleEventId: link.google_event_id, calendarId: link.google_calendar_id }
+          : null;
+    if (!target) {
+      return this.db
+        .transaction(() => {
+          if (!this.participantTargetIsCurrent(snapshot, participantSyncRepo)) return 'skipped';
+          // A create may still return after the domain delete removed its mapping.
+          // Keep the original connection and uncertainty until its receipt supplies the external ID.
+          this.syncRepo.logSync({
+            user_id: userId,
+            event_id: eventId,
+            direction: 'push',
+            action: 'delete',
+            details: JSON.stringify({
+              kind: 'google_push_ack',
+              version: 1,
+              outcome: 'external_id_unknown',
+              requiresReconciliation: true,
+              connectionGeneration: snapshot.connectionGeneration,
+              calendarId: link?.google_calendar_id ?? null,
+            }),
+          });
+          return 'retained_for_reconciliation';
+        })
+        .immediate();
     }
-    const calendarId = syncRecord?.google_calendar_id ?? knownCopy?.calendarId ?? 'primary';
+    const { googleEventId, calendarId } = target;
     try {
       await api.deleteEvent(calendarId, googleEventId);
     } catch (err) {
-      if (googleGoneStatus(err) === null) throw err;
+      // A shared calendar can return 404 after access is lost; keep this captured target retryable.
+      if (googleGoneStatus(err) !== 410) throw err;
     }
-    participantSyncRepo.delete(participantUserId, eventId);
-    this.syncRepo.logSync({
-      user_id: participantUserId,
-      event_id: eventId,
-      google_event_id: googleEventId,
-      direction: 'push',
-      action: 'delete',
-      details: 'participant_sync',
-    });
+    return this.acknowledgeParticipantPush(
+      snapshot,
+      participantSyncRepo,
+      'delete',
+      { id: googleEventId, calendarId },
+      () => {
+        participantSyncRepo.delete(userId, eventId);
+        this.logPush(userId, eventId, 'delete', googleEventId, 'participant_sync');
+      },
+    );
   }
 
-  /** Inserts a first copy for the participant and records the create in sync_log. */
   private async createParticipantCopy(
     api: GoogleCalendarApi,
     participantSyncRepo: ParticipantGoogleSyncRepository,
-    participantUserId: number,
-    eventId: number,
+    snapshot: ParticipantPushSnapshot,
     calendarId: string,
     gEvent: GoogleEvent,
-  ): Promise<void> {
-    const link = { user_id: participantUserId, event_id: eventId };
-    await this.ensureParticipantCopy(api, participantSyncRepo, link, calendarId, gEvent, (copy) =>
-      this.syncRepo.logSync({
-        user_id: participantUserId,
-        event_id: eventId,
-        google_event_id: copy.id,
-        direction: 'push',
-        action: 'create',
-        details: copy.origin === 'inserted' ? 'participant_sync' : `participant_sync:${copy.origin}`,
-      }),
+  ): Promise<GooglePushDisposition> {
+    return this.ensureParticipantCopy(api, participantSyncRepo, snapshot, calendarId, gEvent, (copy) =>
+      this.logPush(
+        snapshot.userId,
+        snapshot.eventId,
+        'create',
+        copy.id,
+        copy.origin === 'inserted' ? 'participant_sync' : `participant_sync:${copy.origin}`,
+      ),
     );
   }
 
   /** Whether the participant's RSVP is declined; the pull records a copy deleted in Google as one. */
   private hasDeclined(participantUserId: number, eventId: number): boolean {
-    const participant = this.participantHandlerDeps?.participantRepo.findByEventAndUser(eventId, participantUserId);
+    const participant = this.participants.findByEventAndUser(eventId, participantUserId);
     return participant?.status === 'declined';
   }
 
@@ -1061,47 +1314,69 @@ export class SyncService {
   private ensureParticipantCopy(
     api: GoogleCalendarApi,
     participantSyncRepo: ParticipantGoogleSyncRepository,
-    link: Pick<ParticipantGoogleSync, 'user_id' | 'event_id'>,
+    snapshot: ParticipantPushSnapshot,
     calendarId: string,
     gEvent: GoogleEvent,
     onLinked: (copy: LinkedCopy) => void,
-  ): Promise<void> {
-    return this.ensureCopy(api, calendarId, link.event_id, gEvent, (copy) => {
-      participantSyncRepo.upsert(link.user_id, link.event_id, {
-        google_event_id: copy.id,
-        google_calendar_id: calendarId,
-        google_etag: copy.etag,
-        sync_status: 'synced',
-        last_synced_at: new Date().toISOString(),
-      });
-      onLinked(copy);
-    });
+  ): Promise<GooglePushDisposition> {
+    return this.ensureCopy(
+      api,
+      calendarId,
+      snapshot.eventId,
+      gEvent,
+      (copy) =>
+        this.acknowledgeParticipantPush(snapshot, participantSyncRepo, 'create', { id: copy.id, calendarId }, () => {
+          participantSyncRepo.upsert(snapshot.userId, snapshot.eventId, {
+            google_event_id: copy.id,
+            google_calendar_id: calendarId,
+            google_etag: copy.etag,
+            sync_status: 'synced',
+            last_synced_at: new Date().toISOString(),
+          });
+          onLinked(copy);
+        }),
+      () =>
+        this.participantTargetIsCurrent(snapshot, participantSyncRepo) &&
+        !!this.eventRepo.findByIdUnfiltered(snapshot.eventId) &&
+        !this.hasDeclined(snapshot.userId, snapshot.eventId),
+    );
   }
 
   /**
-   * Updates the participant's linked copy. Returns false when Google answered that the copy is gone
-   * and the link was resolved instead; any other error fails the job so BullMQ retries it.
+   * Updates the captured copy or reconciles a known gone copy. Preserves skipped/unresolved
+   * dispositions so a manual repair cannot be reported complete without confirmed work.
    */
   private async updateParticipantCopy(
     api: GoogleCalendarApi,
     participantSyncRepo: ParticipantGoogleSyncRepository,
     copy: ParticipantCopy,
-  ): Promise<boolean> {
+    onLinked: () => void,
+  ): Promise<'updated' | 'handled' | Exclude<GooglePushDisposition, 'confirmed'>> {
     let updated: calendar_v3.Schema$Event;
     try {
       updated = await api.updateEvent(copy.calendarId, copy.googleEventId, copy.gEvent);
     } catch (err) {
       const httpStatus = googleGoneStatus(err);
       if (httpStatus === null) throw err;
-      await this.resolveGoneParticipantCopy(api, participantSyncRepo, copy, httpStatus, err);
-      return false;
+      if (!this.participantTargetIsCurrent(copy.snapshot, participantSyncRepo)) return 'skipped';
+      const disposition = await this.resolveGoneParticipantCopy(api, participantSyncRepo, copy, httpStatus, err);
+      return disposition === 'confirmed' ? 'handled' : disposition;
     }
-    participantSyncRepo.updateSyncFields(copy.link.user_id, copy.link.event_id, {
-      google_etag: updated.etag ?? undefined,
-      sync_status: 'synced',
-      last_synced_at: new Date().toISOString(),
-    });
-    return true;
+    const disposition = this.acknowledgeParticipantPush(
+      copy.snapshot,
+      participantSyncRepo,
+      'update',
+      { id: copy.googleEventId, calendarId: copy.calendarId },
+      () => {
+        participantSyncRepo.updateSyncFields(copy.link.user_id, copy.link.event_id, {
+          google_etag: updated.etag ?? undefined,
+          sync_status: 'synced',
+          last_synced_at: new Date().toISOString(),
+        });
+        onLinked();
+      },
+    );
+    return disposition === 'confirmed' ? 'updated' : disposition;
   }
 
   /**
@@ -1119,7 +1394,7 @@ export class SyncService {
     copy: ParticipantCopy,
     httpStatus: 404 | 410,
     err: unknown,
-  ): Promise<void> {
+  ): Promise<GooglePushDisposition> {
     const deps = this.participantHandlerDeps;
     if (!deps) throw new Error('participantHandlerDeps required to resolve a gone participant copy', { cause: err });
     const { link, calendarId, googleEventId } = copy;
@@ -1148,7 +1423,7 @@ export class SyncService {
     if (this.hasDeclined(link.user_id, link.event_id)) {
       participantSyncRepo.delete(link.user_id, link.event_id);
       record('delete', googleEventId, { probe: 'skipped', outcome: 'unlinked' });
-      return;
+      return 'confirmed';
     }
 
     let listed: calendar_v3.Schema$Event | null;
@@ -1159,14 +1434,15 @@ export class SyncService {
       listed = null;
     }
 
+    if (!this.participantTargetIsCurrent(copy.snapshot, participantSyncRepo)) return 'skipped';
     if (listed?.status === 'cancelled') {
       await handleParticipantDelete(link.user_id, link, deps);
       record('delete', googleEventId, { probe: 'cancelled', outcome: 'declined' });
-      return;
+      return 'confirmed';
     }
     if (listed) throw err;
 
-    await this.ensureParticipantCopy(api, participantSyncRepo, link, calendarId, copy.gEvent, (linked) =>
+    return this.ensureParticipantCopy(api, participantSyncRepo, copy.snapshot, calendarId, copy.gEvent, (linked) =>
       record('create', linked.id, {
         probe: 'not_found',
         outcome: 'recreated',

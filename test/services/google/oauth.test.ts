@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, type Mock, mock, spyOn, test } from 'bun:test';
+import { createOAuthRedisLock } from '../../../src/bootstrap/redis-adapters.ts';
 import type { EnvConfig } from '../../../src/config/env.ts';
 import type { GoogleSyncRepository } from '../../../src/database/repositories/google-sync.repository.ts';
 import type { UserRepository } from '../../../src/database/repositories/user.repository.ts';
@@ -27,12 +28,14 @@ function syncStateRow(overrides: Partial<GoogleSyncState> = {}): GoogleSyncState
 
 interface SyncRepoMocks {
   getSyncState: Mock<(userId: number) => GoogleSyncState | null>;
+  getConnectionGeneration: Mock<(userId: number) => number | null>;
   updateAccessToken: Mock<(userId: number, accessToken: string, expiresAt: string) => void>;
 }
 
 function makeSyncRepo(state: GoogleSyncState | null = null): SyncRepoMocks {
   return {
     getSyncState: mock((_userId: number): GoogleSyncState | null => state),
+    getConnectionGeneration: mock((_userId: number): number | null => 3),
     updateAccessToken: mock((_userId: number, _accessToken: string, _expiresAt: string): void => {}),
   };
 }
@@ -94,7 +97,19 @@ describe('GoogleOAuthService.getAuthClient', () => {
       redis,
     );
     await svc.getAuthClient(42);
-    expect(redis.set).toHaveBeenCalledWith('gcal:refresh:42', expect.any(String), 'NX', 'EX', 30);
+    expect(redis.set).toHaveBeenCalledWith('gcal:refresh:42:3', expect.any(String), 'NX', 'EX', 30);
+  });
+
+  test('a reconnect during lock acquisition aborts auth and atomically releases only that lease', async () => {
+    const syncRepo = makeSyncRepo(syncStateRow({ access_token: 'old', expires_at: PAST_EXPIRES }));
+    syncRepo.getConnectionGeneration.mockReturnValueOnce(3).mockReturnValue(4);
+    const release = mock(async () => 1);
+    const redis = { ...makeRedis('OK'), eval: release };
+    const svc = makeService(VALID_USER, syncRepo, redis);
+    await expect(svc.getAuthClient(42)).rejects.toThrow('connection changed');
+    expect(release).toHaveBeenCalledTimes(1);
+    expect(redis.del).not.toHaveBeenCalled();
+    expect(syncRepo.updateAccessToken).not.toHaveBeenCalled();
   });
 
   test('skips Redis lock when token is still valid', async () => {
@@ -137,7 +152,7 @@ describe('GoogleOAuthService.getAuthClient', () => {
     client.emit('tokens', { access_token: 'new', expiry_date: Date.UTC(2030, 0, 1) });
     client.emit('tokens', { expiry_date: 1 });
     expect(syncRepo.updateAccessToken).toHaveBeenCalledTimes(1);
-    expect(syncRepo.updateAccessToken).toHaveBeenCalledWith(42, 'new', '2030-01-01T00:00:00.000Z');
+    expect(syncRepo.updateAccessToken).toHaveBeenCalledWith(42, 'new', '2030-01-01T00:00:00.000Z', 3);
     expect((await client.getAccessToken()).token).toBe('tok');
   });
 
@@ -146,37 +161,66 @@ describe('GoogleOAuthService.getAuthClient', () => {
     const svc = makeService(VALID_USER, syncRepo);
     const client = await svc.getAuthClient(42);
     client.emit('tokens', { access_token: 'new' });
-    expect(syncRepo.updateAccessToken).toHaveBeenCalledWith(42, 'new', '');
+    expect(syncRepo.updateAccessToken).toHaveBeenCalledWith(42, 'new', '', 3);
   });
 
-  test('holding the lock: tokens event persists the token and releases only our own lock', async () => {
+  test.each([
+    false,
+    true,
+  ])('production token-event release preserves a replacement lease (%s)', async (replaceLease) => {
     const syncRepo = makeSyncRepo(syncStateRow({ access_token: 'old', expires_at: PAST_EXPIRES }));
-    const redis = makeRedis('OK');
-    const svc = makeService(VALID_USER, syncRepo, redis);
-    const client = await svc.getAuthClient(42);
-    const lockVal = redis.set.mock.calls[0]?.[1];
-    redis.get.mockImplementation(() => Promise.resolve(lockVal ?? null));
+    let lease: string | null = null;
+    let acquired = '';
+    const raw = {
+      set: mock(async (_key: string, value: string, ..._options: unknown[]) => {
+        acquired = value;
+        lease = value;
+        return 'OK' as const;
+      }),
+      // The old GET/DEL implementation would read its value and then delete a replacement.
+      get: mock(async () => {
+        const read = lease;
+        if (replaceLease) lease = 'replacement-lease';
+        return read;
+      }),
+      del: mock(async () => {
+        lease = null;
+        return 1;
+      }),
+      send: mock(async (command: string, args: string[]) => {
+        expect(command).toBe('EVAL');
+        expect(args.slice(1)).toEqual(['1', 'gcal:refresh:42:3', acquired]);
+        if (replaceLease) lease = 'replacement-lease';
+        if (lease !== args[3]) return 0;
+        lease = null;
+        return 1;
+      }),
+    };
+    const client = await makeService(VALID_USER, syncRepo, createOAuthRedisLock(raw)).getAuthClient(42);
     client.emit('tokens', { access_token: 'new', expiry_date: Date.UTC(2030, 0, 1) });
     await flushAsync();
-    expect(syncRepo.updateAccessToken).toHaveBeenCalledWith(42, 'new', '2030-01-01T00:00:00.000Z');
-    expect(redis.del).toHaveBeenCalledWith('gcal:refresh:42');
-
-    // `once`: a second tokens event is ignored
+    expect(syncRepo.updateAccessToken).toHaveBeenCalledWith(42, 'new', '2030-01-01T00:00:00.000Z', 3);
+    expect(raw.send).toHaveBeenCalledTimes(1);
+    expect(raw.get).not.toHaveBeenCalled();
+    expect(raw.del).not.toHaveBeenCalled();
+    const currentLease = (): string | null => lease;
+    expect(currentLease()).toBe(replaceLease ? 'replacement-lease' : null);
     client.emit('tokens', { access_token: 'again' });
     await flushAsync();
     expect(syncRepo.updateAccessToken).toHaveBeenCalledTimes(1);
   });
 
-  test('holding the lock: a lock now owned by someone else is left alone', async () => {
-    const redis = makeRedis('OK', 'someone-else');
-    const svc = makeService(
+  test('a minimal Redis adapter retains the bounded lease rather than using GET/DEL', async () => {
+    const redis = makeRedis('OK');
+    const client = await makeService(
       VALID_USER,
       makeSyncRepo(syncStateRow({ access_token: 'old', expires_at: PAST_EXPIRES })),
       redis,
-    );
-    const client = await svc.getAuthClient(42);
+    ).getAuthClient(42);
     client.emit('tokens', { access_token: 'new' });
     await flushAsync();
+    expect(redis.set).toHaveBeenCalledWith('gcal:refresh:42:3', expect.any(String), 'NX', 'EX', 30);
+    expect(redis.get).not.toHaveBeenCalled();
     expect(redis.del).not.toHaveBeenCalled();
   });
 

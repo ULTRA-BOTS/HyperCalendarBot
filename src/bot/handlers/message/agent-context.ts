@@ -126,6 +126,7 @@ function optionalCapabilities(
     google: deps.googleCalendarRepo
       ? {
           googleCalendarRepo: deps.googleCalendarRepo,
+          getConnectionGeneration: deps.googleConnectionGeneration,
           schedulePush: deps.googleSchedulePush,
           scheduleParticipantPush: deps.googleScheduleParticipantPush,
         }

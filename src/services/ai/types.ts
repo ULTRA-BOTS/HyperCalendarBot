@@ -28,6 +28,7 @@ import type { ParseMode } from '../../utils/telegram.ts';
 import type { BirthdayService } from '../birthday/birthday-service.ts';
 import type { ConversationLogger } from '../conversation-logger.ts';
 import type { EventService } from '../event/event-service.ts';
+import type { GooglePushScheduleOptions } from '../google/push-scheduler.ts';
 import type { GroupMemberService } from '../group/member-service.ts';
 import type { HolidayService } from '../holiday/holiday-service.ts';
 import type { ImageDelivery } from '../image/image-delivery.ts';
@@ -101,16 +102,18 @@ export interface CallsCapability {
 
 export interface GoogleCapability {
   googleCalendarRepo: GoogleCalendarRepository;
+  getConnectionGeneration?: (userId: number) => number | null;
   schedulePush?: (
     userId: number,
     eventId: number,
     action: 'create' | 'update' | 'delete',
-    opts?: { googleEventId?: string },
+    opts?: GooglePushScheduleOptions,
   ) => Promise<void>;
   scheduleParticipantPush?: (
     participantUserId: number,
     eventId: number,
     action: 'create' | 'update' | 'delete',
+    opts?: GooglePushScheduleOptions,
   ) => Promise<void>;
 }
 

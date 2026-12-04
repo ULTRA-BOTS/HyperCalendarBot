@@ -65,6 +65,33 @@ jobs:
       - run: bunx playwright install-deps chromium-headless-shell
         timeout-minutes: 25
         if: steps.playwright-cache.outputs.cache-hit == 'true'
+      # Temporary GH-692 red-before-green proof; removed after the linked artifact is retained.
+      - name: Prove the Google push baseline defect
+        if: github.head_ref == 'fix/google-push-version-692-20261204'
+        timeout-minutes: 3
+        env:
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          restore_replayed_source() {
+            if test -f "$RUNNER_TEMP/hcb-692-baseline/source-replay-started"; then
+              git restore --source=HEAD --worktree -- src
+            fi
+            git diff --exit-code HEAD -- src
+            test -z "$(git status --porcelain --untracked-files=all -- src)"
+          }
+          trap restore_replayed_source EXIT
+          python3 scripts/verify-google-push-baseline.py
+          restore_replayed_source
+          trap - EXIT
+      - name: Retain the Google push baseline evidence
+        if: always() && github.head_ref == 'fix/google-push-version-692-20261204'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: google-push-baseline-${{ github.event.pull_request.head.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/hcb-692-baseline/
+          if-no-files-found: error
       - run: bun test
       - run: bun run lint
       - run: ./node_modules/.bin/tsc --noEmit

@@ -3,13 +3,16 @@ import type { Lang } from '../../config/constants.ts';
 import { t } from '../../config/constants.ts';
 import type { EditProposalRepository } from '../../database/repositories/edit-proposal.repository.ts';
 import type { EventRepository } from '../../database/repositories/event.repository.ts';
+import type { GoogleSyncRepository } from '../../database/repositories/google-sync.repository.ts';
 import { syncLogger } from '../../utils/logger.ts';
+import { captureGooglePushJob } from './push-scheduler.ts';
 import type { GoogleSyncJobData } from './sync-queue.ts';
 
 export interface EditProposalExpiryDeps {
   editProposalRepo: EditProposalRepository;
   eventRepo: EventRepository;
   syncQueue: Queue<GoogleSyncJobData>;
+  syncRepo: Pick<GoogleSyncRepository, 'getConnectionGeneration'>;
   notifyUser: (userId: number, text: string) => Promise<void>;
   editMessage: (chatId: number, messageId: number, text: string) => Promise<void>;
   getUserLang: (userId: number) => Lang;
@@ -22,16 +25,16 @@ export async function processExpiredEditProposals(deps: EditProposalExpiryDeps):
   syncLogger.info({ count: expired.length }, 'Processing expired edit proposals');
 
   for (const proposal of expired) {
+    const push = captureGooglePushJob(deps.syncRepo, {
+      type: 'push-participant-event',
+      userId: proposal.proposer_id,
+      eventId: proposal.event_id,
+      action: 'update',
+    });
     deps.editProposalRepo.updateStatus(proposal.id, 'expired');
 
-    await deps.syncQueue
-      .add('push-participant-event', {
-        type: 'push-participant-event',
-        userId: proposal.proposer_id,
-        eventId: proposal.event_id,
-        action: 'update',
-      })
-      .catch((err) => {
+    if (push)
+      await deps.syncQueue.add(push.type, push).catch((err) => {
         syncLogger.error({ err, proposalId: proposal.id }, 'Failed to enqueue revert push for expired proposal');
       });
 

@@ -77,6 +77,12 @@ describe('createSummarizerRedis', () => {
 });
 
 describe('createOAuthRedisLock', () => {
+  test('production adapter sends the atomic release script with its original lease value', async () => {
+    const { calls, redis } = fakeRedis({ send: { EVAL: 1 } });
+    const script = "if redis.call('GET', KEYS[1]) == ARGV[1] then return redis.call('DEL', KEYS[1]) end return 0";
+    expect(await createOAuthRedisLock(redis).eval(script, 1, 'refresh:1:4', 'owned-lease')).toBe(1);
+    expect(calls).toEqual([['EVAL', [script, '1', 'refresh:1:4', 'owned-lease']]]);
+  });
   test('maps the lock call to SET key value EX <seconds as string> NX', async () => {
     const { calls, redis } = fakeRedis();
     await createOAuthRedisLock(redis).set('lock:u', 'token', 'NX', 'EX', 30);

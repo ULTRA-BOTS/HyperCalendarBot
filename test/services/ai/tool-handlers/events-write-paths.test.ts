@@ -4,6 +4,7 @@
 import { beforeEach, describe, expect, mock, test } from 'bun:test';
 import { EventRepository } from '../../../../src/database/repositories/event.repository.ts';
 import { GoogleCalendarRepository } from '../../../../src/database/repositories/google-calendar.repository.ts';
+import { GoogleSyncRepository } from '../../../../src/database/repositories/google-sync.repository.ts';
 import { GroupMemberRepository } from '../../../../src/database/repositories/group-member.repository.ts';
 import { ParticipantRepository } from '../../../../src/database/repositories/participant.repository.ts';
 import { UserRepository } from '../../../../src/database/repositories/user.repository.ts';
@@ -17,7 +18,16 @@ import {
   handleSnoozeEvent,
   handleUpdateEvent,
 } from '../../../../src/services/ai/tool-handlers/events.ts';
-import type { AgentContext, GoogleCapability } from '../../../../src/services/ai/types.ts';
+import type {
+  AgentContext,
+  BroadcastCapability,
+  GoogleCapability,
+  GroupCapability,
+} from '../../../../src/services/ai/types.ts';
+import { createPushScheduler } from '../../../../src/services/google/push-scheduler.ts';
+import type { GoogleSyncJobData } from '../../../../src/services/google/sync-queue.ts';
+import { makeGoogleJob, makeGoogleQueue } from '../../../helpers/google-sync-mocks.ts';
+import { partialOf } from '../partial-stubs.ts';
 import { createEventToolFixture, type EventToolFixture, USER_ID } from './events-fixtures.ts';
 
 const GROUP_CHAT_ID = -100777;
@@ -69,7 +79,12 @@ describe('event write handlers', () => {
     return {
       ...ctx,
       participantRepo: new ParticipantRepository(db),
-      google: { googleCalendarRepo: new GoogleCalendarRepository(db), scheduleParticipantPush: push, schedulePush },
+      google: {
+        googleCalendarRepo: new GoogleCalendarRepository(db),
+        scheduleParticipantPush: push,
+        schedulePush,
+        getConnectionGeneration: (userId) => new GoogleSyncRepository(db).getConnectionGeneration(userId),
+      },
     };
   }
 
@@ -157,7 +172,80 @@ describe('event write handlers', () => {
       });
 
       expect(result.success).toBe(true);
-      expect(schedulePush).toHaveBeenCalledWith(USER_ID, event.id, 'update');
+      expect(schedulePush).toHaveBeenCalledWith(USER_ID, event.id, 'update', { connectionGeneration: 0 });
+    });
+
+    test('all participant generations are captured before the owner enqueue reconnects them', async () => {
+      const event = createOwnEvent();
+      const participants = new ParticipantRepository(db);
+      participants.add(event.id, ACCEPTED_USER, 'accepted');
+      participants.add(event.id, OTHER_GROUP_MEMBER, 'accepted');
+      const calls: { userId: number; generation: number | undefined }[] = [];
+      const push: ParticipantPush = async (userId, _eventId, _action, options) => {
+        calls.push({ userId, generation: options?.connectionGeneration });
+      };
+      const schedulePush: ParticipantPush = async (_userId, _eventId, _action, options) => {
+        calls.push({ userId: USER_ID, generation: options?.connectionGeneration });
+        const users = new UserRepository(db);
+        users.updateGoogleToken(ACCEPTED_USER, 'synthetic-next-account');
+        users.updateGoogleToken(OTHER_GROUP_MEMBER, 'synthetic-next-account');
+      };
+      const result = await handleUpdateEvent(withGoogle(push, schedulePush), {
+        event_id: event.id,
+        title: 'New title',
+      });
+      expect(result.success).toBe(true);
+      expect(calls).toEqual([
+        { userId: USER_ID, generation: 0 },
+        { userId: ACCEPTED_USER, generation: 0 },
+        { userId: OTHER_GROUP_MEMBER, generation: 0 },
+      ]);
+    });
+
+    test('group generations are captured before notification membership lookup yields', async () => {
+      const event = ctx.eventService.createEvent({
+        user_id: USER_ID,
+        title: 'Group plan',
+        start_at: new Date(Date.now() + 86_400_000).toISOString(),
+        timezone: 'UTC',
+        owner_type: 'group',
+        group_id: GROUP_CHAT_ID,
+        created_by: USER_ID,
+      });
+      const groupMemberRepo = new GroupMemberRepository(db);
+      groupMemberRepo.upsert(GROUP_CHAT_ID, USER_ID);
+      groupMemberRepo.upsert(GROUP_CHAT_ID, OTHER_GROUP_MEMBER);
+      const generations: (number | undefined)[] = [];
+      const push: ParticipantPush = async (_userId, _eventId, _action, options) => {
+        generations.push(options?.connectionGeneration);
+      };
+      const groupCtx: AgentContext = {
+        ...withGoogle(push),
+        isGroup: true,
+        groupChatId: GROUP_CHAT_ID,
+        chatId: GROUP_CHAT_ID,
+        group: partialOf<GroupCapability>('group reconnect fixture', {
+          groupMemberRepo,
+          groupChatRepo: partialOf<GroupCapability['groupChatRepo']>('group chat', { findByChatId: () => null }),
+          groupMemberService: partialOf<GroupCapability['groupMemberService']>('group members', {
+            getRegisteredMembers: async () => {
+              new UserRepository(db).updateGoogleToken(OTHER_GROUP_MEMBER, 'reconnected-during-group-notify');
+              return [OTHER_GROUP_MEMBER];
+            },
+          }),
+        }),
+        broadcast: partialOf<BroadcastCapability>('group broadcast', {
+          enqueueBatch: async () => {},
+          registerBatch: undefined,
+        }),
+      };
+      const result = await handleUpdateEvent(groupCtx, {
+        event_id: event.id,
+        title: 'Updated group plan',
+        scope: 'group',
+      });
+      expect(result.success).toBe(true);
+      expect(generations).toEqual([0]);
     });
 
     test('the group-scope result carries the do-not-repeat hint with the queued notification count', async () => {
@@ -234,7 +322,47 @@ describe('event write handlers', () => {
       expect(result.success).toBe(true);
       expect(result.effect).toEqual({ kind: 'event_deleted' });
       expect(pushed).toEqual([{ userId: ACCEPTED_USER, eventId: event.id, action: 'delete' }]);
-      expect(schedulePush).toHaveBeenCalledWith(USER_ID, event.id, 'delete', { googleEventId: 'g-evt-1' });
+      expect(schedulePush).toHaveBeenCalledWith(USER_ID, event.id, 'delete', {
+        googleEventId: 'g-evt-1',
+        calendarId: 'primary',
+        connectionGeneration: 0,
+      });
+    });
+
+    test('owner delete captures the calendar and generation before waiting for participant pushes', async () => {
+      const event = createOwnEvent('old-owner-copy');
+      const events = new EventRepository(db);
+      events.updateSyncFields(event.id, { google_calendar_id: 'old-owner-calendar' });
+      new ParticipantRepository(db).add(event.id, ACCEPTED_USER, 'accepted');
+      const sync = new GoogleSyncRepository(db);
+      sync.upsertSyncState(USER_ID, 'synthetic-scope');
+      const jobs: GoogleSyncJobData[] = [];
+      const schedule = createPushScheduler(
+        sync,
+        events,
+        makeGoogleQueue({
+          add: async (_name, data) => {
+            jobs.push(data);
+            return makeGoogleJob(data);
+          },
+        }),
+      );
+      const push: ParticipantPush = async () => {
+        new UserRepository(db).updateGoogleToken(USER_ID, 'synthetic-replacement-account');
+      };
+      approveDeletes(USER_ID, ctx.chatId, [event.id]);
+      const result = await handleDeleteEvent(withGoogle(push, schedule), { event_id: event.id });
+      expect(result.success).toBe(true);
+      expect(sync.getConnectionGeneration(USER_ID)).toBe(1);
+      expect(jobs).toMatchObject([
+        {
+          type: 'push-event',
+          action: 'delete',
+          connectionGeneration: 0,
+          calendarId: 'old-owner-calendar',
+          googleEventId: 'old-owner-copy',
+        },
+      ]);
     });
 
     test('an event with no Google id is not scheduled for an owner-calendar delete', async () => {

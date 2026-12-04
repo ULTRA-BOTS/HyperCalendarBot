@@ -87,7 +87,8 @@ export class UserRepository {
   updateGoogleToken(telegramId: number, encRefreshToken: string): void {
     this.db
       .prepare(`
-      UPDATE users SET google_refresh_token_enc = ?, updated_at = datetime('now')
+      UPDATE users SET google_refresh_token_enc = ?,
+        google_connection_generation = google_connection_generation + 1, updated_at = datetime('now')
       WHERE telegram_id = ?
     `)
       .run(encRefreshToken, telegramId);
@@ -98,6 +99,7 @@ export class UserRepository {
       .prepare(`
       UPDATE users SET
         google_refresh_token_enc = NULL,
+        google_connection_generation = google_connection_generation + 1,
         google_calendar_id = NULL,
         updated_at = datetime('now')
       WHERE telegram_id = ?
