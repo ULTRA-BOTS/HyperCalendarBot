@@ -3,11 +3,14 @@ import { beforeEach, describe, expect, mock, test } from 'bun:test';
 import { GroupChatRepository } from '../../../../src/database/repositories/group-chat.repository.ts';
 import { GroupMemberRepository } from '../../../../src/database/repositories/group-member.repository.ts';
 import { ParticipantRepository } from '../../../../src/database/repositories/participant.repository.ts';
+import { WRITE_TOOLS } from '../../../../src/services/ai/tool-executor.ts';
 import {
   handleGetInvitationStatus,
   handleResendInvitation,
 } from '../../../../src/services/ai/tool-handlers/sharing.ts';
 import type { AgentContext, InvitationKeyboardVariant } from '../../../../src/services/ai/types.ts';
+import { WriteOutcomes } from '../../../../src/services/ai/write-outcomes.ts';
+import { receiptView } from '../../../../src/services/ai/write-receipt.ts';
 import { GroupMemberService } from '../../../../src/services/group/member-service.ts';
 import { InvitationService } from '../../../../src/services/sharing/invitation-service.ts';
 import { flushPromises } from '../../../helpers/mock-context.ts';
@@ -195,7 +198,11 @@ describe('sharing tool handlers', () => {
       const result = await handleResendInvitation(ctx, { invitation_id: inv.id });
       expect(result).toMatchObject({ success: false, mutationState: 'not_applied' });
       expect(result.error).toContain('delivery did not start');
-      expect(result.effect).toBeUndefined();
+      expect(result.effect).toEqual({ kind: 'invitation', delivery: 'not_attempted' });
+      const ledger = new WriteOutcomes(WRITE_TOOLS);
+      ledger.record('resend_invitation', { invitation_id: inv.id }, { ...result, disposition: 'failed' });
+      expect(ledger.finalNotice(receiptView(ctx))).toContain('Reminder delivery did not start.');
+      expect(ledger.finalNotice(receiptView(ctx))).not.toContain('Invitation created');
       expect(invitationRepo.findById(inv.id)?.status).toBe('pending');
     });
   });

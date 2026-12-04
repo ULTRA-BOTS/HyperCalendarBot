@@ -11,7 +11,7 @@ import { receiptView } from '../write-receipt.ts';
 import { aiFailureNotices } from './failure-notices.ts';
 import type { MessageParam } from './message-sanitizer.ts';
 import { turnIds } from './queued-turn.ts';
-import { buildReceiptConfirmation } from './receipt-confirmation.ts';
+import { buildReceiptConfirmation, type ReceiptContext } from './receipt-confirmation.ts';
 import { correctUtcClockTimesInReply } from './reply-correction.ts';
 import type { RetryOutcome } from './retry-store.ts';
 import { isSkipText } from './round-support.ts';
@@ -48,10 +48,12 @@ export interface GuardPlan {
 }
 
 /** A chat handoff can still acknowledge prior writes; it never replays them to repair prose. */
-function shouldConfirmWrites(state: TurnState, finished: boolean, chatAcknowledged: boolean): boolean {
-  if (state.termination === 'waiting' && chatAcknowledged) return true;
+function confirmationContext(state: TurnState, finished: boolean, chatAcknowledged: boolean): ReceiptContext | null {
   const verdictNeedsReceipt = state.validation.verdict === 'unavailable' || state.validation.verdict === 'rejected';
-  return verdictNeedsReceipt && state.responseUnverified && finished;
+  if (state.termination === 'waiting' && chatAcknowledged) {
+    return verdictNeedsReceipt ? 'validation_unverified' : 'chat_handoff';
+  }
+  return verdictNeedsReceipt && state.responseUnverified && finished ? 'validation_unverified' : null;
 }
 
 /**
@@ -68,9 +70,8 @@ export function planGuard(ctx: AgentContext, state: TurnState, runFailed: boolea
   // corrective retry stopped without a final answer, did not finish and says so.
   const finished = !runFailed && !state.retryUnfinished;
   const outage = state.validation.verdict === 'unavailable';
-  const receipt = shouldConfirmWrites(state, finished, ledger.chatInteractionAcknowledged)
-    ? buildReceiptConfirmation(view, toolEvidence, writeOutcomes)
-    : null;
+  const context = confirmationContext(state, finished, ledger.chatInteractionAcknowledged);
+  const receipt = context ? buildReceiptConfirmation(view, toolEvidence, writeOutcomes, context) : null;
   const interrupted = (!finished || (responseUnverified && !outage)) && writeOutcomes.mayHaveMutated;
   const evidence = receipt ?? writeOutcomes.finalNotice(view, interrupted);
   const showWaitingEvidence = ledger.chatInteractionAcknowledged && writeOutcomes.mayHaveMutated && evidence !== null;

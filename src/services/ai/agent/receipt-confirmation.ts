@@ -1,7 +1,8 @@
 // A confirmation of a finished run's calendar writes built only from the tool results themselves:
 // each event with its exact title and local weekday, day and time. Used when the response validator
-// is unavailable or rejected the answer, so no model prose (which could carry unbacked facts) is
-// sent. It reads the run's tool evidence and asks the write ledger only whether every write landed cleanly.
+// is unavailable or rejected the answer, and at an acknowledged chat handoff. The handoff version
+// does not claim a validation failure. It reads tool evidence and the write ledger; no model prose
+// (which could carry unbacked facts) is used.
 import { t, toLang } from '../../../config/constants.ts';
 import { describeCalendarDay } from '../../../utils/date.ts';
 import type { EventSummary } from '../../intent/variable-resolver.ts';
@@ -10,6 +11,8 @@ import type { ToolEvidence } from '../response-grounding.ts';
 import { isMutationTool } from '../tool-executor.ts';
 import type { WriteOutcomes } from '../write-outcomes.ts';
 import { inert, type ReceiptView } from '../write-receipt.ts';
+
+export type ReceiptContext = 'validation_unverified' | 'chat_handoff';
 
 const RECEIPT_VERBS = { create_event: 'created', update_event: 'updated', delete_event: 'deleted' } as const;
 type ReceiptVerb = (typeof RECEIPT_VERBS)[keyof typeof RECEIPT_VERBS];
@@ -45,6 +48,7 @@ export function buildReceiptConfirmation(
   view: ReceiptView,
   toolEvidence: readonly ToolEvidence[],
   writeOutcomes: WriteOutcomes,
+  context: ReceiptContext = 'validation_unverified',
 ): string | null {
   const { language, hideTargets } = view;
   const writes = toolEvidence.filter((tool) => isMutationTool(tool.name, tool.input));
@@ -55,7 +59,7 @@ export function buildReceiptConfirmation(
   const body = hideTargets ? null : eventLines(view, writes);
   const lines = body ?? writeOutcomes.summary(view);
   if (!lines) return null;
-  return [tr.intro, lines, tr.outro].join('\n');
+  return (context === 'validation_unverified' ? [tr.intro, lines, tr.outro] : [tr.intro, lines]).join('\n');
 }
 
 /** One bullet per distinct event and verb, or null when any write cannot be named from its own result. */

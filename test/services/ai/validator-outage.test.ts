@@ -1,6 +1,7 @@
 // A response validator that cannot reach a verdict is an outage, not a rejection: a run that has
 // already written to the calendar must not lose its outcome to it (production, 2026-11-01).
 import { beforeEach, describe, expect, test } from 'bun:test';
+import { t } from '../../../src/config/constants.ts';
 import { CalendarBotAgent } from '../../../src/services/ai/agent.ts';
 import type { StreamCallbacks, StreamRoundOptions } from '../../../src/services/ai/streaming.ts';
 import type { AgentConfig, AgentContext, TelegramSender } from '../../../src/services/ai/types.ts';
@@ -71,6 +72,7 @@ describe('validator outage after writes', () => {
     expect(text).toContain(TITLE_B);
     expect(text).toContain('13:30');
     expect(text).toContain(dayWords);
+    expect(text).toContain(t(language).writeOutcomes.receipt.outro);
     // Unverified model prose never reaches the user, and nothing says the request was interrupted.
     expect(text).not.toContain('18:45');
     expect(text).not.toMatch(/interrupted|прерван/i);

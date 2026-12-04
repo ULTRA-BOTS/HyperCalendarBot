@@ -22,6 +22,8 @@ export const enWorkflow = {
       'Invitation created; direct delivery unconfirmed. If the invitation did not arrive, forward the link sent to your private chat.',
     invitationFailed: 'Invitation created; direct delivery unconfirmed.',
     invitationNotAttempted: 'Invitation delivery did not start.',
+    invitationReminderDelivered: 'Reminder sent',
+    invitationReminderNotAttempted: 'Reminder delivery did not start.',
     invitationReminderManual:
       'Direct reminder delivery unconfirmed. If the reminder did not arrive, forward the link sent to your private chat.',
     invitationReminderFailed: 'Direct reminder delivery unconfirmed.',

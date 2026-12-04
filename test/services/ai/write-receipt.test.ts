@@ -421,7 +421,7 @@ describe('the requester timezone reaches the ledger through a real agent run', (
 });
 
 describe('an invitation effect without a parsable invitee', () => {
-  const resend = (delivery: 'delivered' | 'manual_forward' | 'failed'): Recorded => ({
+  const resend = (delivery: 'delivered' | 'manual_forward' | 'failed' | 'not_attempted'): Recorded => ({
     success: true,
     disposition: 'executed',
     mutationState: 'confirmed',
@@ -429,31 +429,42 @@ describe('an invitation effect without a parsable invitee', () => {
   });
 
   test.each([
-    ['failed', 'ru', 'Приглашение создано; прямая доставка не подтверждена.'],
-    ['failed', 'en', 'Invitation created; direct delivery unconfirmed.'],
+    ['failed', 'ru', 'Прямая доставка напоминания не подтверждена.'],
+    ['failed', 'en', 'Direct reminder delivery unconfirmed.'],
+    ['not_attempted', 'ru', 'Отправка напоминания не начиналась.'],
+    ['not_attempted', 'en', 'Reminder delivery did not start.'],
     [
       'manual_forward',
       'ru',
-      'Приглашение создано; прямая доставка не подтверждена. Если приглашение не пришло, перешли ссылку из личного чата.',
+      'Прямая доставка напоминания не подтверждена. Если оно не пришло, перешли ссылку из личного чата.',
     ],
     [
       'manual_forward',
       'en',
-      'Invitation created; direct delivery unconfirmed. If the invitation did not arrive, forward the link sent to your private chat.',
+      'Direct reminder delivery unconfirmed. If the reminder did not arrive, forward the link sent to your private chat.',
     ],
   ] as const)('resend_invitation %s (%s) is never reported as a plain success', (delivery, language, expected) => {
     const ledger = new WriteOutcomes(WRITE_TOOLS);
-    ledger.record('resend_invitation', { invitation_id: 41 }, resend(delivery));
+    const result: Recorded =
+      delivery === 'not_attempted'
+        ? { ...resend(delivery), success: false, disposition: 'failed', mutationState: 'not_applied' }
+        : resend(delivery);
+    ledger.record('resend_invitation', { invitation_id: 41 }, result);
     const plan = receipt(ledger, secretaryContext(language));
     expect(plan.guarded).toBe(true);
     expect(plan.evidence).toContain(expected);
     expect(plan.evidence).not.toMatch(/Выполнено|Done:|#\d|41/);
   });
 
-  test('a delivered resend does not guard', () => {
+  test.each([
+    ['ru', 'Напоминание отправлено'],
+    ['en', 'Reminder sent'],
+  ] as const)('a delivered resend is a reminder and does not guard (%s)', (language, sent) => {
     const ledger = new WriteOutcomes(WRITE_TOOLS);
     ledger.record('resend_invitation', { invitation_id: 41 }, resend('delivered'));
-    expect(receipt(ledger, secretaryContext('ru'))).toEqual({
+    const ctx = secretaryContext(language);
+    expect(ledger.summary(receiptView(ctx))).toContain(sent);
+    expect(receipt(ledger, ctx)).toEqual({
       evidence: null,
       silent: false,
       validationNotice: null,

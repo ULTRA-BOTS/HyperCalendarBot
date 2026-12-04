@@ -105,10 +105,10 @@ const SEND_OUTCOME_KEYS = {
   not_attempted: 'invitationNotAttempted',
 } as const satisfies Record<DeliveryState, string>;
 const RESEND_OUTCOME_KEYS = {
-  delivered: 'invitationDelivered',
+  delivered: 'invitationReminderDelivered',
   manual_forward: 'invitationReminderManual',
   failed: 'invitationReminderFailed',
-  not_attempted: 'invitationNotAttempted',
+  not_attempted: 'invitationReminderNotAttempted',
 } as const satisfies Record<DeliveryState, string>;
 
 /** Resolve and verify the recipient, or the ToolResult explaining why no invitation may be sent. */
@@ -551,7 +551,8 @@ export async function handleResendInvitation(
     return {
       success: false,
       mutationState: 'not_applied',
-      error: t(ctx.user.language).writeOutcomes.invitationNotAttempted,
+      effect: { kind: 'invitation', delivery: 'not_attempted' },
+      error: t(ctx.user.language).writeOutcomes.invitationReminderNotAttempted,
     };
   }
   // A secretary's connected account never sends for the owner, so /connect_telegram would not help.

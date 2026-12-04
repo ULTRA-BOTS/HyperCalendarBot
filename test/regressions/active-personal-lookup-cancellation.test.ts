@@ -51,6 +51,7 @@ test('an active read-only lookup reaps its child before cleanup and the next own
   sessions.upsert(USER_ID, encrypted, '+***00', 'synthetic-owner');
   const expire = spyOn(sessions, 'expireIfCurrent');
   const controller = new AbortController();
+  const followerController = new AbortController();
   const reason = new DOMException('Synthetic lookup cancelled', 'AbortError');
   const reconnect = mock(async () => ({ message_id: 900 }));
   ctx.telegramSessionRepo = sessions;
@@ -117,12 +118,16 @@ test('an active read-only lookup reaps its child before cleanup and the next own
     expect(await Bun.file(sessionPath).exists()).toBe(true);
     expect((await stat(dirname(sessionPath))).mode & 0o777).toBe(0o700);
     for (const suffix of ['-journal', '-wal', '-shm']) expect(await Bun.file(sessionPath + suffix).exists()).toBe(true);
-    next = withTelegramSessionLock(USER_ID, async () => {
-      nextStarted = true;
-      events.push('next');
-      nextSawExit = exited;
-      nextSawLivePid = child ? isAlive(child.pid) : true;
-    });
+    next = withTelegramSessionLock(
+      USER_ID,
+      async () => {
+        nextStarted = true;
+        events.push('next');
+        nextSawExit = exited;
+        nextSawLivePid = child ? isAlive(child.pid) : true;
+      },
+      followerController.signal,
+    );
     await Promise.resolve();
     expect(nextStarted).toBe(false);
 
@@ -144,13 +149,28 @@ test('an active read-only lookup reaps its child before cleanup and the next own
     expect(Buffer.from(sessions.getActive(USER_ID)!.encrypted_session).equals(encrypted)).toBe(true);
     expect(reconnect).not.toHaveBeenCalled();
   } finally {
+    // Register rejection handlers before cancellation. A broken predecessor must not make
+    // this fixture's queued follower or mock restoration wait forever.
+    const drain = Promise.allSettled([lookup, next]);
     controller.abort(reason);
-    if (child && !exited) child.kill('SIGKILL');
-    await Promise.allSettled([lookup, next, child?.exited]);
-    if (sessionPath) await realCleanup(sessionPath);
-    spawn.mockRestore();
-    cleanup.mockRestore();
-    expire.mockRestore();
-    db.close();
+    followerController.abort(reason);
+    let reaped = child === undefined;
+    try {
+      if (child) {
+        if (!exited) child.kill('SIGKILL');
+        await within(child.exited, 'Owned synthetic child was not reaped during cleanup');
+        reaped = true;
+      }
+      await within(drain, 'Cancelled lookup or follower did not settle during cleanup');
+    } finally {
+      try {
+        if (sessionPath && reaped) await realCleanup(sessionPath);
+      } finally {
+        spawn.mockRestore();
+        cleanup.mockRestore();
+        expire.mockRestore();
+        db.close();
+      }
+    }
   }
 });

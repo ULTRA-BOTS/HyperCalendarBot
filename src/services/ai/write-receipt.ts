@@ -363,16 +363,36 @@ function addInvitation(draft: Draft, outcome: WriteOutcome, invitee: Invitee, re
  * Null for every other outcome.
  */
 function effectText(outcome: WriteOutcome, ref: EventRef | null, tr: Tr): string | null {
+  const reminder = outcome.operation === 'resend_invitation';
+  // A known not-started resend stays unsuccessful but retains its precise delivery evidence.
+  if (reminder && unattemptedReminder(outcome)) return tr.invitationReminderNotAttempted;
   if (!outcome.success) return null;
   if (outcome.effect?.kind === 'invitation') {
-    return {
-      delivered: tr.invitationDelivered,
-      manual_forward: tr.invitationManual,
-      failed: tr.invitationFailed,
-      not_attempted: tr.invitationNotAttempted,
-    }[outcome.effect.delivery];
+    const labels = reminder
+      ? {
+          delivered: tr.invitationReminderDelivered,
+          manual_forward: tr.invitationReminderManual,
+          failed: tr.invitationReminderFailed,
+          not_attempted: tr.invitationReminderNotAttempted,
+        }
+      : {
+          delivered: tr.invitationDelivered,
+          manual_forward: tr.invitationManual,
+          failed: tr.invitationFailed,
+          not_attempted: tr.invitationNotAttempted,
+        };
+    return labels[outcome.effect.delivery];
   }
   return outcome.effect?.kind === 'attendance_declined' ? tr.attendanceDeclined(ref?.title ?? null) : null;
+}
+
+function unattemptedReminder(outcome: WriteOutcome): boolean {
+  return (
+    outcome.disposition === 'failed' &&
+    outcome.mutationState === 'not_applied' &&
+    outcome.effect?.kind === 'invitation' &&
+    outcome.effect.delivery === 'not_attempted'
+  );
 }
 
 /** The sentence for one write to an event and, when it did not go through, why. */

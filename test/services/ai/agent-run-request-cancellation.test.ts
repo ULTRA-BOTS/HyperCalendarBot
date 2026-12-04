@@ -18,8 +18,10 @@ type BatchCall = { id: string; name: string; input: { [key: string]: unknown } }
 
 function oneToolBatch(calls: BatchCall[]) {
   let modelCalls = 0;
+  let validatorCalls = 0;
   const impl = async (options: StreamRoundOptions, callbacks: StreamCallbacks = {}): Promise<StreamRoundResult> => {
     if (isValidatorCall(options)) {
+      validatorCalls++;
       return {
         text: 'APPROVE',
         toolCalls: [],
@@ -47,7 +49,7 @@ function oneToolBatch(calls: BatchCall[]) {
       providerUsed: 'synthetic',
     };
   };
-  return { impl, modelCalls: () => modelCalls };
+  return { impl, modelCalls: () => modelCalls, validatorCalls: () => validatorCalls };
 }
 
 /** Supply the real agent's request deadline without wall-clock races or shutdown semantics. */
@@ -127,8 +129,12 @@ describe('CalendarBotAgent request cancellation at tool boundaries', () => {
     }
   });
 
-  test('a confirmed event remains visible when a later lookup hands off to reconnect', async () => {
+  test.each([
+    'en',
+    'ru',
+  ] as const)('a confirmed event remains visible without a false validation failure at reconnect (%s)', async (language) => {
     const { db, ctx, config, sender } = createAgentRunFixture();
+    ctx.user.language = language;
     ctx.messageText = 'Create Synthetic retained event, then find @synthetic_needs_connection.';
     ctx.telegramSessionRepo = new TelegramSessionRepository(db);
     ctx.telegramMasterKey = MASTER_KEY;
@@ -155,8 +161,10 @@ describe('CalendarBotAgent request cancellation at tool boundaries', () => {
       expect(sender.sendMessageWithKeyboard).toHaveBeenCalledTimes(1);
       expect(result.metrics?.termination).toBe('waiting');
       expect(result.responseText).toContain('Synthetic retained event');
-      expect(result.responseText).toMatch(/created/i);
-      expect(result.responseText).not.toMatch(/interrupted/i);
+      expect(result.responseText).toMatch(/created|создано/i);
+      expect(result.responseText).not.toMatch(/interrupted|прерван/i);
+      expect(result.responseText).not.toContain(t(language).writeOutcomes.receipt.outro);
+      expect(script.validatorCalls()).toBe(0);
       expect(retry).not.toHaveBeenCalled();
       expect(script.modelCalls()).toBe(1);
     } finally {
