@@ -387,7 +387,7 @@ export function createGoogleSyncQueue(deps: GoogleSyncQueueDeps) {
     isPush: boolean,
     attempt: ReturnType<GooglePushFailures['capture']>,
   ): void {
-    if (isPush && (data.googleEventId || data.action === 'delete') && data.failureLogId === undefined) {
+    if (isPush) {
       pushFailures.retainForReconciliation(data, jobId, 'connection_unavailable', 'not_started', attempt);
     }
     if (data.failureLogId !== undefined) {

@@ -31,6 +31,7 @@ import {
   GooglePushInvalidGenerationInputCodec,
   GooglePushReconciliationReceiptCodec,
 } from '../../helpers/google-push-receipts.ts';
+import { expectSupersededDeleteRetained, expectUncertainPushRetained } from '../../helpers/google-push-uncertainty.ts';
 import { makeGoogleApi, makeGoogleJob, makeGoogleQueue } from '../../helpers/google-sync-mocks.ts';
 import { awaitOperationBoundary } from '../../helpers/held-operation.ts';
 import { mockBullmq } from '../../helpers/mock-bullmq.ts';
@@ -159,7 +160,9 @@ function expectLearnedDeletionTarget(
   const learned = queued.filter((data) => data.googleEventId === 'confirmed-during-enqueue');
   if (scenario === 'new_participant_binding') {
     expect(learned).toEqual([]);
-    const retained = sync.getRecentLogs(participantId, 10).find((row) => row.action === 'delete');
+    const retained = sync
+      .getRecentLogs(participantId, 10)
+      .find((row) => row.details?.includes('deletion_binding_changed'));
     expect(retained?.google_event_id).toBe('confirmed-during-enqueue');
     expect(GooglePushAckReceiptCodec.parse(retained!.details!)).toMatchObject({
       outcome: 'deletion_binding_changed',
@@ -1178,7 +1181,7 @@ describe('versioned receipts and legacy queue boundaries', () => {
     }
   });
 
-  test('a skipped stale create records no external write and needs no permanent reconciliation row', async () => {
+  test('a skipped current attempt does not prove the whole create operation never wrote', async () => {
     let replace = () => {};
     const insert = mock(async () => ({ id: 'must-not-be-created' }));
     const f = actualPushFixture({
@@ -1214,11 +1217,11 @@ describe('versioned receipts and legacy queue boundaries', () => {
         reason: 'connection_changed',
         attemptPhase: 'not_started',
         returnedDisposition: 'skipped',
-        requiresReconciliation: false,
+        requiresReconciliation: true,
       });
       f.db.run("UPDATE sync_log SET created_at = '2000-01-01 00:00:00'");
       f.syncRepo.pruneOldLogs(90);
-      expect(f.syncRepo.getRecentLogs(100, 10)).toEqual([]);
+      expect(f.syncRepo.getRecentLogs(100, 10)).toHaveLength(1);
     } finally {
       f.db.close();
     }
@@ -1998,6 +2001,33 @@ describe('delete capture learns only a proven same-binding create acknowledgemen
         if (scenario === 'existing_participant_binding') {
           expect(copies.getByUserAndEvent(participantId, event.id)?.id).toBe(originalMapping?.id);
         }
+        // The serial worker may take the accepted job before the producer's enqueue await returns.
+        // Its original ID-less payload cannot acquire the mapping established by the prior create.
+        if (!ownerCreate) {
+          const data = queued[0]!;
+          expect(data.type).toBe('push-participant-event');
+          expect(data.googleEventId).toBeUndefined();
+          expect(data.calendarId).toBeUndefined();
+          await capturedProcessor({
+            id: 'pre-cascade-idless-delete',
+            name: data.type,
+            data,
+            attemptsMade: 0,
+            opts: { attempts: 5 },
+          });
+          expect(deleteEvent).not.toHaveBeenCalled();
+          expect(copies.getByUserAndEvent(participantId, event.id)?.google_event_id).toBe('confirmed-during-enqueue');
+          const retained = sync.getRecentLogs(participantId, 10).find((row) => row.action === 'delete');
+          expect(retained?.google_event_id).toBe('confirmed-during-enqueue');
+          expect(GooglePushAckReceiptCodec.parse(retained!.details!)).toMatchObject({
+            outcome: 'delete_not_attempted',
+            requiresReconciliation: true,
+            connectionGeneration: 0,
+            calendarId: null,
+            observedMappingId: copies.getByUserAndEvent(participantId, event.id)!.id,
+            targetProvenance: 'observed_mapping_without_original_binding',
+          });
+        }
         enqueueRelease.resolve();
         expect((await deleting).success).toBe(true);
         await flushPromises();
@@ -2006,8 +2036,9 @@ describe('delete capture learns only a proven same-binding create acknowledgemen
 
         expectLearnedDeletionTarget(scenario, queued, sync, participantId, creatingUser, ownerCreate);
 
-        // Drain accepted jobs serially through the actual worker; the original ID-less job stays unchanged.
-        for (const [index, data] of queued.entries()) {
+        // Continue the serial drain; participant job zero already ran before the local cascade.
+        const pendingJobs = ownerCreate ? queued : queued.slice(1);
+        for (const [index, data] of pendingJobs.entries()) {
           await capturedProcessor({
             id: `delete-after-ack-${index}`,
             name: data.type,
@@ -2260,6 +2291,99 @@ describe('Google reconciliation receipts retain distinct observations', () => {
       f.syncRepo.pruneOldLogs(30);
       expect(f.syncRepo.getRecentLogs(100, 20)).toHaveLength(6);
     } finally {
+      f.db.close();
+    }
+  });
+});
+
+describe('unresolved effects survive retries and local supersession', () => {
+  test.each([
+    'connection_changed',
+    'connection_unavailable',
+  ] as const)('%s retains a prior successful create whose response was lost', async (reason) => {
+    const responseLost = new Error('Synthetic response loss after Google accepted creation');
+    const remoteCopies = new Set<string>();
+    const insertEvent = mock(async () => {
+      remoteCopies.add('accepted-before-response-loss');
+      throw responseLost;
+    });
+    const f = actualPushFixture({ findBotEventCopies: async () => [], insertEvent });
+    try {
+      f.eventRepo.clearGoogleSync(100);
+      f.eventRepo.updateSyncFields(f.event.id, { sync_status: 'pending_push' });
+      const data: GoogleSyncJobData = {
+        type: 'push-event',
+        userId: 100,
+        eventId: f.event.id,
+        action: 'create',
+        connectionGeneration: 0,
+      };
+      const job = { id: 'unknown-before-retry', name: data.type, data, attemptsMade: 0, opts: { attempts: 5 } };
+      await expect(capturedProcessor(job)).rejects.toBe(responseLost);
+      expect(remoteCopies.size).toBe(1);
+      expect(f.eventRepo.findById(f.event.id, 100)?.google_event_id).toBeNull();
+      expect(f.syncRepo.getRecentLogs(100, 10)).toEqual([]);
+
+      if (reason === 'connection_changed') {
+        new UserRepository(f.db).updateGoogleToken(100, 'synthetic-replacement');
+        await expect(capturedProcessor({ ...job, attemptsMade: 1 })).rejects.toThrow('replacement account');
+        expect(f.oauthService.getAuthClient).toHaveBeenCalledTimes(1);
+      } else {
+        f.oauthService.getAuthClient.mockImplementation(async () => {
+          throw Object.assign(new Error('Synthetic unavailable connection'), { name: 'GoogleNotConnectedError' });
+        });
+        await capturedProcessor({ ...job, attemptsMade: 1 });
+        expect(f.oauthService.getAuthClient).toHaveBeenCalledTimes(2);
+      }
+      expect(insertEvent).toHaveBeenCalledTimes(1);
+      expect(f.notices).toEqual([]);
+      expectUncertainPushRetained(f.db, f.syncRepo, data, reason);
+    } finally {
+      f.db.close();
+    }
+  });
+
+  test('a failed captured DELETE remains retained after a local title ABA change', async () => {
+    const entered = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    const error = Object.assign(new Error('Synthetic access-unknown delete'), { code: 404 });
+    const f = actualPushFixture({
+      deleteEvent: async () => {
+        entered.resolve();
+        await release.promise;
+        throw error;
+      },
+    });
+    const pendingOperations: Promise<unknown>[] = [];
+    try {
+      const data: GoogleSyncJobData = {
+        type: 'push-event',
+        userId: 100,
+        eventId: f.event.id,
+        action: 'delete',
+        googleEventId: 'synthetic-copy',
+        calendarId: 'primary',
+        connectionGeneration: 0,
+      };
+      const deleting = capturedProcessor({
+        id: 'delete-with-local-aba',
+        name: data.type,
+        data,
+        attemptsMade: 4,
+        opts: { attempts: 5 },
+      });
+      pendingOperations.push(deleting);
+      await awaitOperationBoundary(entered.promise, deleting);
+      f.eventRepo.update(f.event.id, 100, { title: 'Temporary local title' });
+      f.eventRepo.update(f.event.id, 100, { title: f.event.title });
+      release.resolve();
+      await expect(deleting).rejects.toBe(error);
+      expect(f.eventRepo.findById(f.event.id, 100)?.sync_status).toBe('pending_push');
+      expect(f.notices).toEqual([]);
+      expectSupersededDeleteRetained(f.db, f.syncRepo, data);
+    } finally {
+      release.resolve();
+      await Promise.allSettled(pendingOperations);
       f.db.close();
     }
   });

@@ -43,6 +43,8 @@ export const PushFailureReceiptCodec = jsonCodec(
     fingerprint: z.string(),
     localVersion: PushVersionSchema.nullable().optional(),
     superseded: z.boolean(),
+    /** Local supersession never proves that an external delete completed. */
+    requiresReconciliation: z.boolean().optional(),
     resolvedAt: z.string().optional(),
   }),
 );
@@ -211,12 +213,9 @@ export class GooglePushFailures {
       jobId,
       reason,
       attemptPhase,
-      requiresReconciliation:
-        returnedDisposition !== 'skipped' &&
-        (reason !== 'connection_changed' ||
-          attemptPhase !== 'not_started' ||
-          parsed.data.action === 'delete' ||
-          !!parsed.data.googleEventId),
+      // This observation describes one attempt, not the history of the operation.
+      // A prior request may have applied and lost its response, even when this retry never started.
+      requiresReconciliation: true,
       ...(returnedDisposition !== undefined ? { returnedDisposition } : {}),
       payload: parsed.data,
       ...(attempt ? { attemptedTarget: attempt.payload, localVersion: attempt.localVersion } : {}),
@@ -325,6 +324,7 @@ export class GooglePushFailures {
           fingerprint: attempt.fingerprint,
           localVersion: attempt.localVersion,
           superseded: !applicable,
+          ...(payload.action === 'delete' ? { requiresReconciliation: true } : {}),
         };
         this.deps.syncRepo.logSync({
           user_id: payload.userId,

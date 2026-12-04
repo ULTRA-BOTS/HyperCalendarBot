@@ -1237,27 +1237,33 @@ export class SyncService {
     const target =
       execution.googleEventId !== undefined
         ? { googleEventId: execution.googleEventId, calendarId: execution.calendarId }
-        : link?.google_event_id
-          ? { googleEventId: link.google_event_id, calendarId: link.google_calendar_id }
-          : null;
+        : null;
     if (!target) {
       return this.db
         .transaction(() => {
           if (!this.participantTargetIsCurrent(snapshot, participantSyncRepo)) return 'skipped';
-          // A create may still return after the domain delete removed its mapping.
-          // Keep the original connection and uncertainty until its receipt supplies the external ID.
+          // The queued obligation did not identify a copy. A later mapping is evidence,
+          // not authority to delete it; proving that relationship belongs to reconciliation.
           this.syncRepo.logSync({
             user_id: userId,
             event_id: eventId,
+            google_event_id: link?.google_event_id ?? undefined,
             direction: 'push',
             action: 'delete',
             details: JSON.stringify({
               kind: 'google_push_ack',
               version: 1,
-              outcome: 'external_id_unknown',
+              outcome: link?.google_event_id ? 'delete_not_attempted' : 'external_id_unknown',
               requiresReconciliation: true,
               connectionGeneration: snapshot.connectionGeneration,
-              calendarId: link?.google_calendar_id ?? null,
+              calendarId: execution.calendarId ?? null,
+              ...(link
+                ? {
+                    observedMappingId: link.id,
+                    observedCalendarId: link.google_calendar_id,
+                    targetProvenance: 'observed_mapping_without_original_binding',
+                  }
+                : {}),
             }),
           });
           return 'retained_for_reconciliation';

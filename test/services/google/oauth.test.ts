@@ -164,10 +164,7 @@ describe('GoogleOAuthService.getAuthClient', () => {
     expect(syncRepo.updateAccessToken).toHaveBeenCalledWith(42, 'new', '', 3);
   });
 
-  test.each([
-    false,
-    true,
-  ])('production token-event release preserves a replacement lease (%s)', async (replaceLease) => {
+  test.each([false, true])('token-event release forwards ownership and avoids GET/DEL (%s)', async (replaceLease) => {
     const syncRepo = makeSyncRepo(syncStateRow({ access_token: 'old', expires_at: PAST_EXPIRES }));
     let lease: string | null = null;
     let acquired = '';

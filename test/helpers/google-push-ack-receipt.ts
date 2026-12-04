@@ -34,6 +34,10 @@ export const GooglePushAckReceiptCodec = jsonCodec(
     localState: z.enum(['missing', 'soft_deleted', 'cancelled', 'not_pending']).optional(),
     observedConnectionGeneration: generation.nullable().optional(),
     observedBindingGeneration: generation.optional(),
-    targetProvenance: z.literal('observed_binding_on_original_connection').optional(),
+    observedMappingId: generation.optional(),
+    observedCalendarId: z.string().nullable().optional(),
+    targetProvenance: z
+      .enum(['observed_binding_on_original_connection', 'observed_mapping_without_original_binding'])
+      .optional(),
   }),
 );

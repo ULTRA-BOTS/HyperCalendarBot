@@ -57,8 +57,9 @@ notification wiring. A late create after account replacement or decline retains 
 external target without resurrecting a mapping; its receipt identifies the actual reason.
 This is target/account/decline protection, not complete participant payload or authorization ABA CAS.
 Both ordinary token-event and superseded-acquisition lease release use atomic compare-and-delete.
-Adapters without EVAL retain the bounded TTL. Duplicate deletes of the same saved target accept
-Google 404/410 as absence; other failures still propagate.
+Adapters without EVAL retain the bounded TTL. Deletes of the same saved target confirm cleanup
+only after a successful response or Google 410. A 404 may mean lost calendar access and retains
+the original target through the bounded failure path.
 
 An old owner create/update job with no saved external target, explicit calendar or repair receipt
 is a wake-up to read current desired state. Other generation-less push jobs are unproven: the worker
@@ -210,3 +211,29 @@ evidence may therefore remain unresolved; this slice does not claim a completed 
 - The exact baseline replay keeps the same public edit-during-create scenario and the same pending_push/synced assertion on commit 60b853c9a678b93d4fe1163c5ea847aab9ba4fdb. Its acknowledgement codec is isolated from candidate-only PushPayloadSchema exports, so an import error cannot masquerade as the required behavioral failure. Replay output, timeout/failure metadata and restored-source proof remain mandatory.
 - Held-operation fixtures race entry against the actual request's early completion, release every owned gate and await the suspended operations before database/mock teardown. Group scheduling coverage seeds active membership and proves owner-visible retrieval before the real scheduler runs. Location scenarios explicitly reject deletion jobs that their fake transport does not implement.
 - Normal installed Rig staged complexity limits apply without exemptions. Helper extraction preserves synchronous capture order, original target/connection provenance, SQLite transaction boundaries and the sequence of I/O acknowledgement guards. Full tests still belong only in established PR CI; source review or static checks do not constitute those results.
+
+## Candidate 9: preserve uncertainty across operation attempts
+
+The completed source review found four remaining boundaries. A retry that never reaches Google
+does not prove that an earlier attempt never wrote. Reconnect and unavailable-credential receipts
+therefore stay unresolved even for an ID-less create/update or a returned skipped attempt. No new
+automatic replay is introduced.
+
+An ID-less participant delete cannot select a mapping that appeared after its producer captured
+the request. The worker records any later observed mapping as evidence without issuing DELETE.
+The public delete fixture now drains that job while enqueue is still awaiting and before the local
+cascade; an independently proven enriched deletion context remains a separate saved-target job.
+
+A newer local event revision still prevents a terminal failure from marking that revision failed.
+For DELETE, however, the captured external obligation survives pruning even when the local receipt
+is superseded, including legacy receipts that lack the explicit reconciliation flag.
+
+The existing PR and post-merge test jobs provide a disposable Redis service on a separate test-only
+port. A required integration fixture sends the production OAuth release script through the real Bun
+adapter to Redis and checks both the owned and replaced lease. It uses synthetic account data,
+emits the token event without contacting Google, and cleans only its exact test key. A missing
+endpoint fails the fixture; this source change does not claim a completed CI execution.
+
+Historical mapping ownership after OAuth reconnect remains separate: current account generation
+beside a retained old Google ID is not origin proof. The queued/in-flight fences here do not make
+OAuth rebinding atomic; GH-274/GH-1065 still require proven adoption or an explicit unknown state.

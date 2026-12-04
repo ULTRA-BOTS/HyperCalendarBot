@@ -136,12 +136,17 @@ export class GoogleSyncRepository {
   }
 
   pruneOldLogs(daysOld: number): void {
+    // Local supersession does not settle external cleanup, including old receipts without the explicit flag.
     // An unresolved external delete may have no domain row or retained Redis job. Keep its repair payload.
     this.db
       .prepare(`DELETE FROM sync_log WHERE created_at < datetime('now', '-' || ? || ' days')
       AND NOT CASE WHEN json_valid(details) THEN COALESCE(
         json_extract(details, '$.resolvedAt') IS NULL AND (
-          (json_extract(details, '$.kind') = 'push_failed' AND json_extract(details, '$.superseded') = 0)
+          (json_extract(details, '$.kind') = 'push_failed' AND (
+            json_extract(details, '$.superseded') = 0
+            OR json_extract(details, '$.requiresReconciliation') = 1
+            OR json_extract(details, '$.payload.action') = 'delete'
+          ))
           OR (json_extract(details, '$.kind') IN ('google_push_ack', 'google_push_reconciliation')
             AND json_extract(details, '$.requiresReconciliation') = 1)
         ), 0)

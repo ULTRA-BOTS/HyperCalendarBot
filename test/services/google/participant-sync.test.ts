@@ -144,7 +144,7 @@ describe('SyncService.pushParticipantEvent', () => {
       2,
       1,
       'delete',
-      { connectionGeneration: 0 },
+      { connectionGeneration: 0, googleEventId: 'g-to-delete', calendarId: 'primary' },
       participantSyncRepo,
     );
 
