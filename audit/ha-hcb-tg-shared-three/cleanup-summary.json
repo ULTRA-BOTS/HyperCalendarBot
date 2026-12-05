@@ -1,0 +1,171 @@
+{
+  "at": "2026-12-05T04:06:56.114793+00:00",
+  "project": "hypercalendarbot",
+  "batch": "ha-hcb-tg-shared-three",
+  "source_archive_ref": "refs/heads/archive/odroid-worktrees-20261205",
+  "source_archive_sha": "68471aabf0e07aa4531731b2d2966389fdb63571",
+  "worktree_copies_removed": 1,
+  "copied_gitdirs_removed": 0,
+  "regular_files_verified": 994,
+  "symlink_targets_verified": 28,
+  "verified_bytes": 11882412,
+  "source_ids": [
+    "36ccc23682a1"
+  ],
+  "removed": [
+    {
+      "path": "/mnt/wd500/home-offload/Documents/Codex/2026-10-06/task-7/call-preflight",
+      "source_id": "36ccc23682a1",
+      "source_inode": 8024926,
+      "files": 20720,
+      "generated_entries": 19726,
+      "directories": 1821,
+      "completed_at": "2026-12-05T04:06:02.808749+00:00"
+    }
+  ],
+  "filesystem_before": {
+    "at": "2026-12-05T04:05:22.240780+00:00",
+    "host": "odroidn2",
+    "path": "/mnt/wd500",
+    "device": 2081,
+    "available_bytes": 68984639488,
+    "free_bytes": 94006755328
+  },
+  "filesystem_after": {
+    "at": "2026-12-05T04:06:16.653206+00:00",
+    "host": "odroidn2",
+    "path": "/mnt/wd500",
+    "device": 2081,
+    "available_bytes": 68975452160,
+    "free_bytes": 93997568000
+  },
+  "observed_available_byte_change_including_concurrent_host_activity": -9187328,
+  "generated_entries_removed_without_body_reads": 19726,
+  "generated_root_proofs": [
+    {
+      "key": "36ccc23682a1:node_modules",
+      "source_id": "36ccc23682a1",
+      "relative": "node_modules",
+      "path": "/mnt/wd500/home-offload/Documents/Codex/2026-10-06/task-7/call-preflight/node_modules",
+      "kind": "node_modules",
+      "disposition": "generated-regenerable-proposal",
+      "all_stage_absence_proved": true,
+      "preexisting_index_metadata_gap": false,
+      "file_count": 19701,
+      "directory_count": 1715,
+      "files_metadata_sha256": "7faba815b32e7778045c87a3ee590499f28b058b2bd76f64c69bb4ea280b1544",
+      "directories_metadata_sha256": "c33bbd9e82833b41e8ae27f395185f486ba2259cf5fd1e0fc1b4d0b365a9a42d",
+      "inventory_sha256": "0a21a103cb92be9582ed8d9a6da3e55b652fb83aaffda28f99dba0db2a20c450",
+      "publication": {
+        "project": "hypercalendarbot",
+        "repository": "alex-mextner/archive-hypercalendarbot-worktrees",
+        "ref": "refs/heads/archive/odroid-generated-provenance-20261205-v2",
+        "sha": "76a2a68355856a8c39000bbbef8aea2166e0e9e0",
+        "proof_path": "audit/generated-provenance-v2/proof.json",
+        "proof_sha256": "b5032739be24875f4d4b754f69de3d0f6c3b89cc13734d31a34a2a5e8ff5d6c8"
+      },
+      "published_inventory_path": "audit/generated-provenance-v2/inventories/36ccc23682a1-dba27c31aad9.json",
+      "no_generated_file_body_read_required": true
+    },
+    {
+      "key": "36ccc23682a1:test/python/__pycache__",
+      "source_id": "36ccc23682a1",
+      "relative": "test/python/__pycache__",
+      "path": "/mnt/wd500/home-offload/Documents/Codex/2026-10-06/task-7/call-preflight/test/python/__pycache__",
+      "kind": "__pycache__",
+      "disposition": "generated-regenerable-proposal",
+      "all_stage_absence_proved": true,
+      "preexisting_index_metadata_gap": false,
+      "file_count": 15,
+      "directory_count": 1,
+      "files_metadata_sha256": "c672cb15a3e1f1e8f532e24f9f98a446902a8af539ca70022462806508fc8938",
+      "directories_metadata_sha256": "874a0f223cd8c69bfaf55d6c6c55677a18580878de109a08473b1eac031a3fb6",
+      "inventory_sha256": "e432d4559a247660f530ec75001491380ab1df1019d73365b2fa0536dc45eae0",
+      "publication": {
+        "project": "hypercalendarbot",
+        "repository": "alex-mextner/archive-hypercalendarbot-worktrees",
+        "ref": "refs/heads/archive/odroid-generated-provenance-20261205-v2",
+        "sha": "76a2a68355856a8c39000bbbef8aea2166e0e9e0",
+        "proof_path": "audit/generated-provenance-v2/proof.json",
+        "proof_sha256": "b5032739be24875f4d4b754f69de3d0f6c3b89cc13734d31a34a2a5e8ff5d6c8"
+      },
+      "published_inventory_path": "audit/generated-provenance-v2/inventories/36ccc23682a1-21ad4af7922f.json",
+      "no_generated_file_body_read_required": true
+    },
+    {
+      "key": "36ccc23682a1:scripts/__pycache__",
+      "source_id": "36ccc23682a1",
+      "relative": "scripts/__pycache__",
+      "path": "/mnt/wd500/home-offload/Documents/Codex/2026-10-06/task-7/call-preflight/scripts/__pycache__",
+      "kind": "__pycache__",
+      "disposition": "generated-regenerable-proposal",
+      "all_stage_absence_proved": true,
+      "preexisting_index_metadata_gap": false,
+      "file_count": 10,
+      "directory_count": 1,
+      "files_metadata_sha256": "fdc79da510b653f4d31c8e161e2afb64f01257c851c9560411cc5c12a8b2da9b",
+      "directories_metadata_sha256": "bf1fe4ea31297e99ae77ec546d0ff29aad1b4d5546a7c3560c1a15c87ce924dc",
+      "inventory_sha256": "5caf023e9a51b2b12cc6ae1001d8288b2eb68e7075e13ce22cf3ef04e25d989d",
+      "publication": {
+        "project": "hypercalendarbot",
+        "repository": "alex-mextner/archive-hypercalendarbot-worktrees",
+        "ref": "refs/heads/archive/odroid-generated-provenance-20261205-v2",
+        "sha": "76a2a68355856a8c39000bbbef8aea2166e0e9e0",
+        "proof_path": "audit/generated-provenance-v2/proof.json",
+        "proof_sha256": "b5032739be24875f4d4b754f69de3d0f6c3b89cc13734d31a34a2a5e8ff5d6c8"
+      },
+      "published_inventory_path": "audit/generated-provenance-v2/inventories/36ccc23682a1-4d74814bda58.json",
+      "no_generated_file_body_read_required": true
+    }
+  ],
+  "primary_checkout_and_common_objects_removed": false,
+  "retained_original_common_store_dependencies": [
+    {
+      "path": "/mnt/wd500/home-offload/Documents/Codex/2026-10-06/task-7/HyperCalendarBot/.git",
+      "project": "hypercalendarbot",
+      "source_ids": [
+        "36ccc23682a1"
+      ],
+      "reason": "Approved retained original full common-store dependency; exclude entire primary backup repository metadata from this source deletion pass.",
+      "signature": {
+        "device": 2081,
+        "inode": 8024934,
+        "mode": 448,
+        "bytes": 4096,
+        "mtime_ns": 1791398977919054562,
+        "ctime_ns": 1792082211529580599,
+        "uid": 1000,
+        "gid": 1000,
+        "nlink": 8,
+        "kind": "directory"
+      },
+      "observed_signature": {
+        "device": 2081,
+        "inode": 8024934,
+        "mode": 448,
+        "bytes": 4096,
+        "mtime_ns": 1791398977919054562,
+        "ctime_ns": 1792082211529580599,
+        "uid": 1000,
+        "gid": 1000,
+        "nlink": 8,
+        "kind": "directory"
+      },
+      "no_store_content_read": true,
+      "retained_outside_deletion_roots": true
+    }
+  ],
+  "history_upload_scope": "none",
+  "opaque_files_moved": 0,
+  "opaque_retention_dependencies": [],
+  "per_source_history_recovery": [
+    {
+      "source_id": "36ccc23682a1",
+      "metadata_unavailable_at_discovery": false,
+      "retained_original_common_store": "/mnt/wd500/home-offload/Documents/Codex/2026-10-06/task-7/HyperCalendarBot/.git",
+      "full_original_history_retained_locally": true,
+      "history_upload_scope": "none",
+      "qualification": "Available index recovery and explicit original-history dependencies are recorded in the source manifest."
+    }
+  ]
+}

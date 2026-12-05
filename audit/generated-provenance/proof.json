@@ -1,0 +1,981 @@
+{
+  "at": "2026-12-05T02:54:54.206857+00:00",
+  "project": "hypercalendarbot",
+  "status": "provenance-published-no-generated-removal-yet",
+  "source_archive_repository": "alex-mextner/archive-hypercalendarbot-worktrees",
+  "source_archive_ref": "refs/heads/archive/odroid-worktrees-20261205",
+  "source_archive_sha": "68471aabf0e07aa4531731b2d2966389fdb63571",
+  "proposal_sha256": "ac2dba70657ce90823d076e1db7298d446df0c9f5bc1ae4796ae148bcfe42abc",
+  "roots": [
+    {
+      "source_id": "36ccc23682a1",
+      "source_root": "/mnt/wd500/home-offload/Documents/Codex/2026-10-06/task-7/call-preflight",
+      "path": "/mnt/wd500/home-offload/Documents/Codex/2026-10-06/task-7/call-preflight/node_modules",
+      "relative": "node_modules",
+      "kind": "node_modules",
+      "inventory_receipt": "/home/ultra/.local/state/conloca-worktree-cleanup-20261204/odroid/generated-inventory/1d7310f90301.json",
+      "inventory_receipt_sha256": "0a21a103cb92be9582ed8d9a6da3e55b652fb83aaffda28f99dba0db2a20c450",
+      "original_root_signature": {
+        "device": 2081,
+        "inode": 8126610,
+        "mode": 448,
+        "bytes": 4096,
+        "mtime_ns": 1791292367202578508,
+        "ctime_ns": 1792082212086665179,
+        "uid": 1000,
+        "gid": 1000,
+        "nlink": 192,
+        "kind": "directory"
+      },
+      "file_count": 19701,
+      "directory_count": 1714,
+      "logical_bytes": 555438571,
+      "tracked_descendants_all_stages": [],
+      "index_metadata_available": true,
+      "disposition": "generated-regenerable-proposal",
+      "holds": [],
+      "inputs": [
+        {
+          "path": "package.json",
+          "sha256": "c076e50b3bc62960194522900366cf4c8cb669c3c8f948d5077bcc379346d832",
+          "git_blob_oid": "04ee003657a2b9bd51cf73e742106b9d220f2902",
+          "bytes": 1618,
+          "all_stage_index_oids": [
+            "04ee003657a2b9bd51cf73e742106b9d220f2902"
+          ]
+        },
+        {
+          "path": "package.json",
+          "sha256": "c076e50b3bc62960194522900366cf4c8cb669c3c8f948d5077bcc379346d832",
+          "git_blob_oid": "04ee003657a2b9bd51cf73e742106b9d220f2902",
+          "bytes": 1618,
+          "all_stage_index_oids": [
+            "04ee003657a2b9bd51cf73e742106b9d220f2902"
+          ]
+        },
+        {
+          "path": "bun.lock",
+          "sha256": "e4561f58ddeb7dde95d6bfc37d98e0d21aa305746305f6aa8140daf26ed6e86a",
+          "git_blob_oid": "536b0fbcad3aa93e51adb2d7c235ae7130cd651b",
+          "bytes": 49959,
+          "all_stage_index_oids": [
+            "536b0fbcad3aa93e51adb2d7c235ae7130cd651b"
+          ]
+        }
+      ],
+      "top_children": [
+        ".bin",
+        ".cache",
+        "@biomejs",
+        "@date-fns",
+        "@gramio",
+        "@huggingface",
+        "@ioredis",
+        "@isaacs",
+        "@msgpackr-extract",
+        "@pinojs",
+        "@pkgjs",
+        "@turf",
+        "@types",
+        "agent-base",
+        "ansi-regex",
+        "ansi-styles",
+        "argparse",
+        "array-source",
+        "astronomia",
+        "atomic-sleep",
+        "balanced-match",
+        "base64-js",
+        "bignumber.js",
+        "brace-expansion",
+        "buffer-equal-constant-time",
+        "buffer-from",
+        "bullmq",
+        "bun-types",
+        "caldate",
+        "call-bind-apply-helpers",
+        "call-bound",
+        "city-timezones",
+        "cluster-key-slot",
+        "color-convert",
+        "color-name",
+        "colorette",
+        "commander",
+        "concat-stream",
+        "cron-parser",
+        "cross-spawn",
+        "data-uri-to-buffer",
+        "date-bengali-revised",
+        "date-chinese",
+        "date-easter",
+        "date-fns",
+        "date-holidays",
+        "date-holidays-parser",
+        "dateformat",
+        "debug",
+        "deepmerge",
+        "denque",
+        "detect-libc",
+        "dunder-proto",
+        "eastasianwidth",
+        "ecdsa-sig-formatter",
+        "emoji-regex",
+        "end-of-stream",
+        "es-define-property",
+        "es-errors",
+        "es-object-atoms",
+        "extend",
+        "fast-copy",
+        "fast-safe-stringify",
+        "fetch-blob",
+        "file-source",
+        "foreground-child",
+        "formdata-polyfill",
+        "function-bind",
+        "gaxios",
+        "gcp-metadata",
+        "geo-tz",
+        "geobuf",
+        "get-intrinsic",
+        "get-proto",
+        "glob",
+        "google-auth-library",
+        "google-logging-utils",
+        "googleapis",
+        "googleapis-common",
+        "gopd",
+        "gramio",
+        "has-symbols",
+        "hasown",
+        "help-me",
+        "https-proxy-agent",
+        "ieee754",
+        "inherits",
+        "inspectable",
+        "ioredis",
+        "is-fullwidth-code-point",
+        "isexe",
+        "jackspeak",
+        "jalaali-js",
+        "joycon",
+        "js-yaml",
+        "json-bigint",
+        "jwa",
+        "jws",
+        "lefthook",
+        "lefthook-linux-x64",
+        "libphonenumber-js",
+        "lodash",
+        "lodash.defaults",
+        "lodash.isarguments",
+        "lru-cache",
+        "luxon",
+        "lvovich",
+        "marked",
+        "math-intrinsics",
+        "minimatch",
+        "minimist",
+        "minipass",
+        "mitt",
+        "moment",
+        "moment-timezone",
+        "ms",
+        "msgpackr",
+        "msgpackr-extract",
+        "node-abort-controller",
+        "node-domexception",
+        "node-fetch",
+        "node-gyp-build-optional-packages",
+        "object-inspect",
+        "on-exit-leak-free",
+        "once",
+        "openai",
+        "package-json-from-dist",
+        "path-key",
+        "path-scurry",
+        "path-source",
+        "pbf",
+        "pino",
+        "pino-abstract-transport",
+        "pino-pretty",
+        "pino-std-serializers",
+        "playwright",
+        "playwright-core",
+        "point-in-polygon-hao",
+        "prepin",
+        "process-warning",
+        "protocol-buffers-schema",
+        "pump",
+        "qs",
+        "quick-format-unescaped",
+        "readable-stream",
+        "real-require",
+        "redis-errors",
+        "redis-parser",
+        "resolve-protobuf-schema",
+        "rimraf",
+        "robust-predicates",
+        "rrule",
+        "safe-buffer",
+        "safe-stable-stringify",
+        "secure-json-parse",
+        "semver",
+        "shapefile",
+        "shebang-command",
+        "shebang-regex",
+        "side-channel",
+        "side-channel-list",
+        "side-channel-map",
+        "side-channel-weakmap",
+        "signal-exit",
+        "slice-source",
+        "sonic-boom",
+        "split2",
+        "standard-as-callback",
+        "stream-source",
+        "string-width",
+        "string-width-cjs",
+        "string_decoder",
+        "strip-ansi",
+        "strip-ansi-cjs",
+        "strip-json-comments",
+        "text-encoding",
+        "thread-stream",
+        "tslib",
+        "typedarray",
+        "typescript",
+        "undici-types",
+        "url-template",
+        "util-deprecate",
+        "uuid",
+        "web-streams-polyfill",
+        "which",
+        "wrap-ansi",
+        "wrap-ansi-cjs",
+        "wrappy",
+        "zod"
+      ],
+      "native_ignore_rules": [
+        {
+          "source": ".gitignore",
+          "line": 2,
+          "pattern": "node_modules",
+          "source_sha256": "a8364af8b4a941e4e8c5765a902ca297022ed4d1b9c6a4e020103728af907125",
+          "native_command": [
+            "git",
+            "--no-optional-locks",
+            "--git-dir=/home/ultra/work/backup-odroid-cleanup-20261205/generated-provenance-policy.git",
+            "--work-tree=/home/ultra/work/backup-odroid-cleanup-20261205/copied/source/36ccc23682a1",
+            "check-ignore",
+            "--no-index",
+            "-v",
+            "-z",
+            "--stdin"
+          ]
+        }
+      ],
+      "installed_package_root_count": 205,
+      "installation_markers": [
+        ".bin",
+        ".cache"
+      ],
+      "generator_proof": "Preserved package manifest and lockfile plus concrete installed package roots with package.json or workspace/package symlink entries; non-package top-level entries held.",
+      "published_inventory_path": "audit/generated-provenance/inventories/36ccc23682a1-dba27c31aad9.json",
+      "source_manifest_sha256": "07b540aed5b2dc71f9baf00b84acdbc6c0865cfc07780343e70de2e2b0020dc1",
+      "source_archive_sha": "68471aabf0e07aa4531731b2d2966389fdb63571",
+      "key": "36ccc23682a1:node_modules"
+    },
+    {
+      "source_id": "36ccc23682a1",
+      "source_root": "/mnt/wd500/home-offload/Documents/Codex/2026-10-06/task-7/call-preflight",
+      "path": "/mnt/wd500/home-offload/Documents/Codex/2026-10-06/task-7/call-preflight/test/python/__pycache__",
+      "relative": "test/python/__pycache__",
+      "kind": "__pycache__",
+      "inventory_receipt": "/home/ultra/.local/state/conloca-worktree-cleanup-20261204/odroid/generated-inventory/c0673f976b89.json",
+      "inventory_receipt_sha256": "e432d4559a247660f530ec75001491380ab1df1019d73365b2fa0536dc45eae0",
+      "original_root_signature": {
+        "device": 2081,
+        "inode": 8128399,
+        "mode": 448,
+        "bytes": 4096,
+        "mtime_ns": 1791291420017650258,
+        "ctime_ns": 1792082219844180064,
+        "uid": 1000,
+        "gid": 1000,
+        "nlink": 2,
+        "kind": "directory"
+      },
+      "file_count": 15,
+      "directory_count": 0,
+      "logical_bytes": 322537,
+      "tracked_descendants_all_stages": [],
+      "index_metadata_available": true,
+      "disposition": "generated-regenerable-proposal",
+      "holds": [],
+      "inputs": [
+        {
+          "path": "test/python/test_service_consumers.py",
+          "sha256": "6ae6fc4bff7bae671e8a0633c1cd4c6dae847f0dbb99ffc58ef4cf09b800be26",
+          "git_blob_oid": "c7da6cf0f1de32b86e39ba5f3f2ca7a5dde7cc2e",
+          "bytes": 8256,
+          "all_stage_index_oids": [
+            "c7da6cf0f1de32b86e39ba5f3f2ca7a5dde7cc2e"
+          ]
+        },
+        {
+          "path": "test/python/test_migration_gate.py",
+          "sha256": "493a9522ba7f37024e030ace964b417564b13499de6d83668974f8e7f1d1bc11",
+          "git_blob_oid": "470cd66cd94730909532a870c36152ad30bbf355",
+          "bytes": 20025,
+          "all_stage_index_oids": [
+            "470cd66cd94730909532a870c36152ad30bbf355"
+          ]
+        },
+        {
+          "path": "test/python/test_voice_call_bridge.py",
+          "sha256": "d9a37fa477542078f426e2ac90f3490d7100e960fba6eb6353c0063862b9bd1b",
+          "git_blob_oid": "412d52cd553c90f9c2eeb5ae5fb34381ef392a7e",
+          "bytes": 5202,
+          "all_stage_index_oids": [
+            "412d52cd553c90f9c2eeb5ae5fb34381ef392a7e"
+          ]
+        },
+        {
+          "path": "test/python/test_recipient_identity.py",
+          "sha256": "d09e617a9ff73f07c45d973b1e98a287cf404de23cf90a4d1cc384c12e33d63b",
+          "git_blob_oid": "0e585dfdbe95d3c302b073cdbe4fe3941d1e0f8b",
+          "bytes": 3779,
+          "all_stage_index_oids": [
+            "0e585dfdbe95d3c302b073cdbe4fe3941d1e0f8b"
+          ]
+        },
+        {
+          "path": "test/python/test_release_artifact.py",
+          "sha256": "7541b7bf7f35246eeb6ee6c7e98e0a02cfa8ded3187c07e37efb9f42bdc3a364",
+          "git_blob_oid": "49b37deba3cfa13bc400ebc110fa4909d770fd0e",
+          "bytes": 3892,
+          "all_stage_index_oids": [
+            "49b37deba3cfa13bc400ebc110fa4909d770fd0e"
+          ]
+        },
+        {
+          "path": "test/python/test_personal_connect_failure.py",
+          "sha256": "6d97b27129ccf90f4c65b12af4c4ba125ac44ee8c84577a58b869917887c1c0f",
+          "git_blob_oid": "81f05f7902d203ad0433390ece0f86c388dea6c4",
+          "bytes": 2190,
+          "all_stage_index_oids": [
+            "81f05f7902d203ad0433390ece0f86c388dea6c4"
+          ]
+        },
+        {
+          "path": "test/python/test_transport_wiring.py",
+          "sha256": "99db7d544b832529678a7a411467cc6f67c52d4b3bc94a6107b012f79adc5a4b",
+          "git_blob_oid": "04797fab3fdd1dde1ffb24d6c4fc86d12930a5b0",
+          "bytes": 5557,
+          "all_stage_index_oids": [
+            "04797fab3fdd1dde1ffb24d6c4fc86d12930a5b0"
+          ]
+        },
+        {
+          "path": "test/python/test_oci_release_archive.py",
+          "sha256": "99754a0aa219b3f48d4dd6289b2d0f410cb195c0958d1fcb7f94384db0ae01b3",
+          "git_blob_oid": "deb10ddf5b7177239c5e3a0d6d70128f565d532d",
+          "bytes": 9943,
+          "all_stage_index_oids": [
+            "deb10ddf5b7177239c5e3a0d6d70128f565d532d"
+          ]
+        },
+        {
+          "path": "test/python/test_service_script_inputs.py",
+          "sha256": "5295ababbb9aeeaa1909119de9824fe3e1ae72acb563733818a7094f2c8990dd",
+          "git_blob_oid": "434624dd8b914178ce870f9cc4bff63a020e1cb8",
+          "bytes": 4694,
+          "all_stage_index_oids": [
+            "434624dd8b914178ce870f9cc4bff63a020e1cb8"
+          ]
+        },
+        {
+          "path": "test/python/test_keepalive_error.py",
+          "sha256": "0b06327c93c1c70d7034d3a673f25557c8b64c2bee823415d8e91981a17d95b6",
+          "git_blob_oid": "93c1aaa941716bbf0452d6bceada5f5d3995da61",
+          "bytes": 4082,
+          "all_stage_index_oids": [
+            "93c1aaa941716bbf0452d6bceada5f5d3995da61"
+          ]
+        },
+        {
+          "path": "test/python/test_service_identity.py",
+          "sha256": "0a280fc67eccf0c3a53c5802dac4fd090cf72b9ce77f6f65a891aedbd8eaf972",
+          "git_blob_oid": "8bc2724b95bdac315f0d22f732cc076f4e11e317",
+          "bytes": 2966,
+          "all_stage_index_oids": [
+            "8bc2724b95bdac315f0d22f732cc076f4e11e317"
+          ]
+        },
+        {
+          "path": "test/python/test_post_ship_deploy.py",
+          "sha256": "6485bb8884a94f441ecc7f1c58b8da2ac2e60bea46a727c63a00b37a1a81dcde",
+          "git_blob_oid": "12be47ac8e26cb0a332adf66e30c1cb2bcf07d85",
+          "bytes": 17224,
+          "all_stage_index_oids": [
+            "12be47ac8e26cb0a332adf66e30c1cb2bcf07d85"
+          ]
+        },
+        {
+          "path": "test/python/test_voice_preflight.py",
+          "sha256": "43b263d1a7e56ff4fc857896ffd7aca919faa59b376dd38d4141d0942f6d5e26",
+          "git_blob_oid": "dd8cc3451c73a7d955e59ce419bb7e15415d2db1",
+          "bytes": 3186,
+          "all_stage_index_oids": [
+            "dd8cc3451c73a7d955e59ce419bb7e15415d2db1"
+          ]
+        },
+        {
+          "path": "test/python/test_nlu_corpus.py",
+          "sha256": "f6eb7c3d51d636d2720ea829485657a846d221868fac121c6db3b82edaa3efbc",
+          "git_blob_oid": "494cb83d9d4b4fc7549b878975bb6189e8e5a963",
+          "bytes": 52387,
+          "all_stage_index_oids": [
+            "494cb83d9d4b4fc7549b878975bb6189e8e5a963"
+          ]
+        },
+        {
+          "path": "test/python/test_prebuilt_deploy.py",
+          "sha256": "70c09e0e143475b6533f5ad001149e13f618d51a88286792442a0743107fb33d",
+          "git_blob_oid": "3fcea3200c582058dbbd414cb156579078adf83d",
+          "bytes": 35648,
+          "all_stage_index_oids": [
+            "3fcea3200c582058dbbd414cb156579078adf83d"
+          ]
+        }
+      ],
+      "top_children": [
+        "test_keepalive_error.cpython-314.pyc",
+        "test_migration_gate.cpython-314.pyc",
+        "test_nlu_corpus.cpython-314.pyc",
+        "test_oci_release_archive.cpython-314.pyc",
+        "test_personal_connect_failure.cpython-314.pyc",
+        "test_post_ship_deploy.cpython-314.pyc",
+        "test_prebuilt_deploy.cpython-314.pyc",
+        "test_recipient_identity.cpython-314.pyc",
+        "test_release_artifact.cpython-314.pyc",
+        "test_service_consumers.cpython-314.pyc",
+        "test_service_identity.cpython-314.pyc",
+        "test_service_script_inputs.cpython-314.pyc",
+        "test_transport_wiring.cpython-314.pyc",
+        "test_voice_call_bridge.cpython-314.pyc",
+        "test_voice_preflight.cpython-314.pyc"
+      ],
+      "native_ignore_rules": [
+        {
+          "source": ".gitignore",
+          "line": 60,
+          "pattern": "__pycache__/",
+          "source_sha256": "a8364af8b4a941e4e8c5765a902ca297022ed4d1b9c6a4e020103728af907125",
+          "native_command": [
+            "git",
+            "--no-optional-locks",
+            "--git-dir=/home/ultra/work/backup-odroid-cleanup-20261205/generated-provenance-policy.git",
+            "--work-tree=/home/ultra/work/backup-odroid-cleanup-20261205/copied/source/36ccc23682a1",
+            "check-ignore",
+            "--no-index",
+            "-v",
+            "-z",
+            "--stdin"
+          ]
+        }
+      ],
+      "source_bindings": [
+        {
+          "cache_file": "test_service_consumers.cpython-314.pyc",
+          "generator": "CPython tagged bytecode cache",
+          "source": {
+            "path": "test/python/test_service_consumers.py",
+            "sha256": "6ae6fc4bff7bae671e8a0633c1cd4c6dae847f0dbb99ffc58ef4cf09b800be26",
+            "git_blob_oid": "c7da6cf0f1de32b86e39ba5f3f2ca7a5dde7cc2e",
+            "bytes": 8256,
+            "all_stage_index_oids": [
+              "c7da6cf0f1de32b86e39ba5f3f2ca7a5dde7cc2e"
+            ]
+          }
+        },
+        {
+          "cache_file": "test_migration_gate.cpython-314.pyc",
+          "generator": "CPython tagged bytecode cache",
+          "source": {
+            "path": "test/python/test_migration_gate.py",
+            "sha256": "493a9522ba7f37024e030ace964b417564b13499de6d83668974f8e7f1d1bc11",
+            "git_blob_oid": "470cd66cd94730909532a870c36152ad30bbf355",
+            "bytes": 20025,
+            "all_stage_index_oids": [
+              "470cd66cd94730909532a870c36152ad30bbf355"
+            ]
+          }
+        },
+        {
+          "cache_file": "test_voice_call_bridge.cpython-314.pyc",
+          "generator": "CPython tagged bytecode cache",
+          "source": {
+            "path": "test/python/test_voice_call_bridge.py",
+            "sha256": "d9a37fa477542078f426e2ac90f3490d7100e960fba6eb6353c0063862b9bd1b",
+            "git_blob_oid": "412d52cd553c90f9c2eeb5ae5fb34381ef392a7e",
+            "bytes": 5202,
+            "all_stage_index_oids": [
+              "412d52cd553c90f9c2eeb5ae5fb34381ef392a7e"
+            ]
+          }
+        },
+        {
+          "cache_file": "test_recipient_identity.cpython-314.pyc",
+          "generator": "CPython tagged bytecode cache",
+          "source": {
+            "path": "test/python/test_recipient_identity.py",
+            "sha256": "d09e617a9ff73f07c45d973b1e98a287cf404de23cf90a4d1cc384c12e33d63b",
+            "git_blob_oid": "0e585dfdbe95d3c302b073cdbe4fe3941d1e0f8b",
+            "bytes": 3779,
+            "all_stage_index_oids": [
+              "0e585dfdbe95d3c302b073cdbe4fe3941d1e0f8b"
+            ]
+          }
+        },
+        {
+          "cache_file": "test_release_artifact.cpython-314.pyc",
+          "generator": "CPython tagged bytecode cache",
+          "source": {
+            "path": "test/python/test_release_artifact.py",
+            "sha256": "7541b7bf7f35246eeb6ee6c7e98e0a02cfa8ded3187c07e37efb9f42bdc3a364",
+            "git_blob_oid": "49b37deba3cfa13bc400ebc110fa4909d770fd0e",
+            "bytes": 3892,
+            "all_stage_index_oids": [
+              "49b37deba3cfa13bc400ebc110fa4909d770fd0e"
+            ]
+          }
+        },
+        {
+          "cache_file": "test_personal_connect_failure.cpython-314.pyc",
+          "generator": "CPython tagged bytecode cache",
+          "source": {
+            "path": "test/python/test_personal_connect_failure.py",
+            "sha256": "6d97b27129ccf90f4c65b12af4c4ba125ac44ee8c84577a58b869917887c1c0f",
+            "git_blob_oid": "81f05f7902d203ad0433390ece0f86c388dea6c4",
+            "bytes": 2190,
+            "all_stage_index_oids": [
+              "81f05f7902d203ad0433390ece0f86c388dea6c4"
+            ]
+          }
+        },
+        {
+          "cache_file": "test_transport_wiring.cpython-314.pyc",
+          "generator": "CPython tagged bytecode cache",
+          "source": {
+            "path": "test/python/test_transport_wiring.py",
+            "sha256": "99db7d544b832529678a7a411467cc6f67c52d4b3bc94a6107b012f79adc5a4b",
+            "git_blob_oid": "04797fab3fdd1dde1ffb24d6c4fc86d12930a5b0",
+            "bytes": 5557,
+            "all_stage_index_oids": [
+              "04797fab3fdd1dde1ffb24d6c4fc86d12930a5b0"
+            ]
+          }
+        },
+        {
+          "cache_file": "test_oci_release_archive.cpython-314.pyc",
+          "generator": "CPython tagged bytecode cache",
+          "source": {
+            "path": "test/python/test_oci_release_archive.py",
+            "sha256": "99754a0aa219b3f48d4dd6289b2d0f410cb195c0958d1fcb7f94384db0ae01b3",
+            "git_blob_oid": "deb10ddf5b7177239c5e3a0d6d70128f565d532d",
+            "bytes": 9943,
+            "all_stage_index_oids": [
+              "deb10ddf5b7177239c5e3a0d6d70128f565d532d"
+            ]
+          }
+        },
+        {
+          "cache_file": "test_service_script_inputs.cpython-314.pyc",
+          "generator": "CPython tagged bytecode cache",
+          "source": {
+            "path": "test/python/test_service_script_inputs.py",
+            "sha256": "5295ababbb9aeeaa1909119de9824fe3e1ae72acb563733818a7094f2c8990dd",
+            "git_blob_oid": "434624dd8b914178ce870f9cc4bff63a020e1cb8",
+            "bytes": 4694,
+            "all_stage_index_oids": [
+              "434624dd8b914178ce870f9cc4bff63a020e1cb8"
+            ]
+          }
+        },
+        {
+          "cache_file": "test_keepalive_error.cpython-314.pyc",
+          "generator": "CPython tagged bytecode cache",
+          "source": {
+            "path": "test/python/test_keepalive_error.py",
+            "sha256": "0b06327c93c1c70d7034d3a673f25557c8b64c2bee823415d8e91981a17d95b6",
+            "git_blob_oid": "93c1aaa941716bbf0452d6bceada5f5d3995da61",
+            "bytes": 4082,
+            "all_stage_index_oids": [
+              "93c1aaa941716bbf0452d6bceada5f5d3995da61"
+            ]
+          }
+        },
+        {
+          "cache_file": "test_service_identity.cpython-314.pyc",
+          "generator": "CPython tagged bytecode cache",
+          "source": {
+            "path": "test/python/test_service_identity.py",
+            "sha256": "0a280fc67eccf0c3a53c5802dac4fd090cf72b9ce77f6f65a891aedbd8eaf972",
+            "git_blob_oid": "8bc2724b95bdac315f0d22f732cc076f4e11e317",
+            "bytes": 2966,
+            "all_stage_index_oids": [
+              "8bc2724b95bdac315f0d22f732cc076f4e11e317"
+            ]
+          }
+        },
+        {
+          "cache_file": "test_post_ship_deploy.cpython-314.pyc",
+          "generator": "CPython tagged bytecode cache",
+          "source": {
+            "path": "test/python/test_post_ship_deploy.py",
+            "sha256": "6485bb8884a94f441ecc7f1c58b8da2ac2e60bea46a727c63a00b37a1a81dcde",
+            "git_blob_oid": "12be47ac8e26cb0a332adf66e30c1cb2bcf07d85",
+            "bytes": 17224,
+            "all_stage_index_oids": [
+              "12be47ac8e26cb0a332adf66e30c1cb2bcf07d85"
+            ]
+          }
+        },
+        {
+          "cache_file": "test_voice_preflight.cpython-314.pyc",
+          "generator": "CPython tagged bytecode cache",
+          "source": {
+            "path": "test/python/test_voice_preflight.py",
+            "sha256": "43b263d1a7e56ff4fc857896ffd7aca919faa59b376dd38d4141d0942f6d5e26",
+            "git_blob_oid": "dd8cc3451c73a7d955e59ce419bb7e15415d2db1",
+            "bytes": 3186,
+            "all_stage_index_oids": [
+              "dd8cc3451c73a7d955e59ce419bb7e15415d2db1"
+            ]
+          }
+        },
+        {
+          "cache_file": "test_nlu_corpus.cpython-314.pyc",
+          "generator": "CPython tagged bytecode cache",
+          "source": {
+            "path": "test/python/test_nlu_corpus.py",
+            "sha256": "f6eb7c3d51d636d2720ea829485657a846d221868fac121c6db3b82edaa3efbc",
+            "git_blob_oid": "494cb83d9d4b4fc7549b878975bb6189e8e5a963",
+            "bytes": 52387,
+            "all_stage_index_oids": [
+              "494cb83d9d4b4fc7549b878975bb6189e8e5a963"
+            ]
+          }
+        },
+        {
+          "cache_file": "test_prebuilt_deploy.cpython-314.pyc",
+          "generator": "CPython tagged bytecode cache",
+          "source": {
+            "path": "test/python/test_prebuilt_deploy.py",
+            "sha256": "70c09e0e143475b6533f5ad001149e13f618d51a88286792442a0743107fb33d",
+            "git_blob_oid": "3fcea3200c582058dbbd414cb156579078adf83d",
+            "bytes": 35648,
+            "all_stage_index_oids": [
+              "3fcea3200c582058dbbd414cb156579078adf83d"
+            ]
+          }
+        }
+      ],
+      "generator_proof": "Every regular entry has the CPython-tagged cache filename of an exact preserved sibling Python source; no other contents are present.",
+      "published_inventory_path": "audit/generated-provenance/inventories/36ccc23682a1-21ad4af7922f.json",
+      "source_manifest_sha256": "07b540aed5b2dc71f9baf00b84acdbc6c0865cfc07780343e70de2e2b0020dc1",
+      "source_archive_sha": "68471aabf0e07aa4531731b2d2966389fdb63571",
+      "key": "36ccc23682a1:test/python/__pycache__"
+    },
+    {
+      "source_id": "36ccc23682a1",
+      "source_root": "/mnt/wd500/home-offload/Documents/Codex/2026-10-06/task-7/call-preflight",
+      "path": "/mnt/wd500/home-offload/Documents/Codex/2026-10-06/task-7/call-preflight/scripts/__pycache__",
+      "relative": "scripts/__pycache__",
+      "kind": "__pycache__",
+      "inventory_receipt": "/home/ultra/.local/state/conloca-worktree-cleanup-20261204/odroid/generated-inventory/34845b47971e.json",
+      "inventory_receipt_sha256": "5caf023e9a51b2b12cc6ae1001d8288b2eb68e7075e13ce22cf3ef04e25d989d",
+      "original_root_signature": {
+        "device": 2081,
+        "inode": 8128343,
+        "mode": 448,
+        "bytes": 4096,
+        "mtime_ns": 1791291420018596961,
+        "ctime_ns": 1792082219700739300,
+        "uid": 1000,
+        "gid": 1000,
+        "nlink": 2,
+        "kind": "directory"
+      },
+      "file_count": 10,
+      "directory_count": 0,
+      "logical_bytes": 175449,
+      "tracked_descendants_all_stages": [],
+      "index_metadata_available": true,
+      "disposition": "generated-regenerable-proposal",
+      "holds": [],
+      "inputs": [
+        {
+          "path": "scripts/release-artifact.py",
+          "sha256": "5eba72ef525b118b8eedfad7a698a039631050ed631e6a6901459515861e9942",
+          "git_blob_oid": "13e7a5fe962e7cefb15e840eddee3576a02cddc0",
+          "bytes": 3615,
+          "all_stage_index_oids": [
+            "13e7a5fe962e7cefb15e840eddee3576a02cddc0"
+          ]
+        },
+        {
+          "path": "scripts/oci-to-docker-archive.py",
+          "sha256": "c25866ebb3f4a059458c6090edf361df0bd53a01187216e7f711d6a8623040d4",
+          "git_blob_oid": "549b060abdc75c50a454034e7ef18fc8253b6d91",
+          "bytes": 11970,
+          "all_stage_index_oids": [
+            "549b060abdc75c50a454034e7ef18fc8253b6d91"
+          ]
+        },
+        {
+          "path": "scripts/voice-preflight.py",
+          "sha256": "a2d0c21d516b2b45607646da00bd3d9b8bbb56fe56c8b742bbefecf5552dc24f",
+          "git_blob_oid": "29e14ad5516df116d1826fc5c67a63ef1628c3e1",
+          "bytes": 2861,
+          "all_stage_index_oids": [
+            "29e14ad5516df116d1826fc5c67a63ef1628c3e1"
+          ]
+        },
+        {
+          "path": "scripts/send-as-user.py",
+          "sha256": "973419e7e9149e428273b2ed3f82341cf3750a11a35190badf2ac9ba14d4c4a8",
+          "git_blob_oid": "5e835a3d6d2df9bec9e8399c400e77c80bcbcd18",
+          "bytes": 2754,
+          "all_stage_index_oids": [
+            "5e835a3d6d2df9bec9e8399c400e77c80bcbcd18"
+          ]
+        },
+        {
+          "path": "scripts/migration-gate.py",
+          "sha256": "86604db57ae4f7909fa867e2bb66d4da951427f9f21cb0ade2d646b4a3e661fc",
+          "git_blob_oid": "71acb18378ff04d717baf80875975543fe5dde62",
+          "bytes": 17955,
+          "all_stage_index_oids": [
+            "71acb18378ff04d717baf80875975543fe5dde62"
+          ]
+        },
+        {
+          "path": "scripts/recipient_identity.py",
+          "sha256": "7cc3ae735c37079a4ca02e6545069de65902e2274acfbff10b342af33fb4b98f",
+          "git_blob_oid": "9ed7b7660939796880d2c61343ba456a43f45acb",
+          "bytes": 1021,
+          "all_stage_index_oids": [
+            "9ed7b7660939796880d2c61343ba456a43f45acb"
+          ]
+        },
+        {
+          "path": "scripts/post-ship-deploy.py",
+          "sha256": "42da2891bf18f41b6d6647f13c43fe9534a77a57d5f42b09fd4c1b99fd6a1e9b",
+          "git_blob_oid": "600d67f5960ddbd4d6f59e871572a70ccee74dfd",
+          "bytes": 13210,
+          "all_stage_index_oids": [
+            "600d67f5960ddbd4d6f59e871572a70ccee74dfd"
+          ]
+        },
+        {
+          "path": "scripts/connect-session.py",
+          "sha256": "aca25d4120220f0748c0f55e8bfba2301cedfb2dbf7f2eec208d631c563f8889",
+          "git_blob_oid": "84b46ccb67db9842020dde405f244d0d31a9d264",
+          "bytes": 8445,
+          "all_stage_index_oids": [
+            "84b46ccb67db9842020dde405f244d0d31a9d264"
+          ]
+        },
+        {
+          "path": "scripts/service_session.py",
+          "sha256": "ae7f7f87339b604a4deb088f63571e50b2dd85726549a5d970d9a2a934aab84d",
+          "git_blob_oid": "2252793eaa5591e3ced81b17ad5746414361069e",
+          "bytes": 1165,
+          "all_stage_index_oids": [
+            "2252793eaa5591e3ced81b17ad5746414361069e"
+          ]
+        },
+        {
+          "path": "scripts/nlu_corpus.py",
+          "sha256": "a381047368b175418db3e4bae0f403a8ef5aacaee59bebad942df1c03510577e",
+          "git_blob_oid": "e427b308da6e0140c1a5da40599d8b1a6f29deaf",
+          "bytes": 44107,
+          "all_stage_index_oids": [
+            "e427b308da6e0140c1a5da40599d8b1a6f29deaf"
+          ]
+        }
+      ],
+      "top_children": [
+        "connect-session.cpython-314.pyc",
+        "migration-gate.cpython-314.pyc",
+        "nlu_corpus.cpython-314.pyc",
+        "oci-to-docker-archive.cpython-314.pyc",
+        "post-ship-deploy.cpython-314.pyc",
+        "recipient_identity.cpython-314.pyc",
+        "release-artifact.cpython-314.pyc",
+        "send-as-user.cpython-314.pyc",
+        "service_session.cpython-314.pyc",
+        "voice-preflight.cpython-314.pyc"
+      ],
+      "native_ignore_rules": [
+        {
+          "source": ".gitignore",
+          "line": 60,
+          "pattern": "__pycache__/",
+          "source_sha256": "a8364af8b4a941e4e8c5765a902ca297022ed4d1b9c6a4e020103728af907125",
+          "native_command": [
+            "git",
+            "--no-optional-locks",
+            "--git-dir=/home/ultra/work/backup-odroid-cleanup-20261205/generated-provenance-policy.git",
+            "--work-tree=/home/ultra/work/backup-odroid-cleanup-20261205/copied/source/36ccc23682a1",
+            "check-ignore",
+            "--no-index",
+            "-v",
+            "-z",
+            "--stdin"
+          ]
+        }
+      ],
+      "source_bindings": [
+        {
+          "cache_file": "release-artifact.cpython-314.pyc",
+          "generator": "CPython tagged bytecode cache",
+          "source": {
+            "path": "scripts/release-artifact.py",
+            "sha256": "5eba72ef525b118b8eedfad7a698a039631050ed631e6a6901459515861e9942",
+            "git_blob_oid": "13e7a5fe962e7cefb15e840eddee3576a02cddc0",
+            "bytes": 3615,
+            "all_stage_index_oids": [
+              "13e7a5fe962e7cefb15e840eddee3576a02cddc0"
+            ]
+          }
+        },
+        {
+          "cache_file": "oci-to-docker-archive.cpython-314.pyc",
+          "generator": "CPython tagged bytecode cache",
+          "source": {
+            "path": "scripts/oci-to-docker-archive.py",
+            "sha256": "c25866ebb3f4a059458c6090edf361df0bd53a01187216e7f711d6a8623040d4",
+            "git_blob_oid": "549b060abdc75c50a454034e7ef18fc8253b6d91",
+            "bytes": 11970,
+            "all_stage_index_oids": [
+              "549b060abdc75c50a454034e7ef18fc8253b6d91"
+            ]
+          }
+        },
+        {
+          "cache_file": "voice-preflight.cpython-314.pyc",
+          "generator": "CPython tagged bytecode cache",
+          "source": {
+            "path": "scripts/voice-preflight.py",
+            "sha256": "a2d0c21d516b2b45607646da00bd3d9b8bbb56fe56c8b742bbefecf5552dc24f",
+            "git_blob_oid": "29e14ad5516df116d1826fc5c67a63ef1628c3e1",
+            "bytes": 2861,
+            "all_stage_index_oids": [
+              "29e14ad5516df116d1826fc5c67a63ef1628c3e1"
+            ]
+          }
+        },
+        {
+          "cache_file": "send-as-user.cpython-314.pyc",
+          "generator": "CPython tagged bytecode cache",
+          "source": {
+            "path": "scripts/send-as-user.py",
+            "sha256": "973419e7e9149e428273b2ed3f82341cf3750a11a35190badf2ac9ba14d4c4a8",
+            "git_blob_oid": "5e835a3d6d2df9bec9e8399c400e77c80bcbcd18",
+            "bytes": 2754,
+            "all_stage_index_oids": [
+              "5e835a3d6d2df9bec9e8399c400e77c80bcbcd18"
+            ]
+          }
+        },
+        {
+          "cache_file": "migration-gate.cpython-314.pyc",
+          "generator": "CPython tagged bytecode cache",
+          "source": {
+            "path": "scripts/migration-gate.py",
+            "sha256": "86604db57ae4f7909fa867e2bb66d4da951427f9f21cb0ade2d646b4a3e661fc",
+            "git_blob_oid": "71acb18378ff04d717baf80875975543fe5dde62",
+            "bytes": 17955,
+            "all_stage_index_oids": [
+              "71acb18378ff04d717baf80875975543fe5dde62"
+            ]
+          }
+        },
+        {
+          "cache_file": "recipient_identity.cpython-314.pyc",
+          "generator": "CPython tagged bytecode cache",
+          "source": {
+            "path": "scripts/recipient_identity.py",
+            "sha256": "7cc3ae735c37079a4ca02e6545069de65902e2274acfbff10b342af33fb4b98f",
+            "git_blob_oid": "9ed7b7660939796880d2c61343ba456a43f45acb",
+            "bytes": 1021,
+            "all_stage_index_oids": [
+              "9ed7b7660939796880d2c61343ba456a43f45acb"
+            ]
+          }
+        },
+        {
+          "cache_file": "post-ship-deploy.cpython-314.pyc",
+          "generator": "CPython tagged bytecode cache",
+          "source": {
+            "path": "scripts/post-ship-deploy.py",
+            "sha256": "42da2891bf18f41b6d6647f13c43fe9534a77a57d5f42b09fd4c1b99fd6a1e9b",
+            "git_blob_oid": "600d67f5960ddbd4d6f59e871572a70ccee74dfd",
+            "bytes": 13210,
+            "all_stage_index_oids": [
+              "600d67f5960ddbd4d6f59e871572a70ccee74dfd"
+            ]
+          }
+        },
+        {
+          "cache_file": "connect-session.cpython-314.pyc",
+          "generator": "CPython tagged bytecode cache",
+          "source": {
+            "path": "scripts/connect-session.py",
+            "sha256": "aca25d4120220f0748c0f55e8bfba2301cedfb2dbf7f2eec208d631c563f8889",
+            "git_blob_oid": "84b46ccb67db9842020dde405f244d0d31a9d264",
+            "bytes": 8445,
+            "all_stage_index_oids": [
+              "84b46ccb67db9842020dde405f244d0d31a9d264"
+            ]
+          }
+        },
+        {
+          "cache_file": "service_session.cpython-314.pyc",
+          "generator": "CPython tagged bytecode cache",
+          "source": {
+            "path": "scripts/service_session.py",
+            "sha256": "ae7f7f87339b604a4deb088f63571e50b2dd85726549a5d970d9a2a934aab84d",
+            "git_blob_oid": "2252793eaa5591e3ced81b17ad5746414361069e",
+            "bytes": 1165,
+            "all_stage_index_oids": [
+              "2252793eaa5591e3ced81b17ad5746414361069e"
+            ]
+          }
+        },
+        {
+          "cache_file": "nlu_corpus.cpython-314.pyc",
+          "generator": "CPython tagged bytecode cache",
+          "source": {
+            "path": "scripts/nlu_corpus.py",
+            "sha256": "a381047368b175418db3e4bae0f403a8ef5aacaee59bebad942df1c03510577e",
+            "git_blob_oid": "e427b308da6e0140c1a5da40599d8b1a6f29deaf",
+            "bytes": 44107,
+            "all_stage_index_oids": [
+              "e427b308da6e0140c1a5da40599d8b1a6f29deaf"
+            ]
+          }
+        }
+      ],
+      "generator_proof": "Every regular entry has the CPython-tagged cache filename of an exact preserved sibling Python source; no other contents are present.",
+      "published_inventory_path": "audit/generated-provenance/inventories/36ccc23682a1-4d74814bda58.json",
+      "source_manifest_sha256": "07b540aed5b2dc71f9baf00b84acdbc6c0865cfc07780343e70de2e2b0020dc1",
+      "source_archive_sha": "68471aabf0e07aa4531731b2d2966389fdb63571",
+      "key": "36ccc23682a1:scripts/__pycache__"
+    }
+  ],
+  "limitations": "Preexisting index-metadata gaps are explicit per root; generated bytes are not represented as remote snapshots. Exact deletion still requires reviewed no-follow owner/mount/stat guards."
+}

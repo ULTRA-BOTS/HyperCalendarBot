@@ -1,0 +1,10 @@
+{
+  "at": "2026-12-05T04:05:21.439399+00:00",
+  "approved": true,
+  "reviewer": "parent /root",
+  "review_evidence": "Root RDC1373363 actual private manifests and generated inventories SHA exact; RDC1363201 private owner, Actions state and 82 exact refs; exact 4 literal roots only",
+  "verify_receipt_sha256": "239a8f61520fd4f972b922981946818e1f904e7bba9b88aff6736a1a77158852",
+  "plan_sha256": "a16c443e93d98d806a5b8ca361b44f3ac481ee28317fae47bb798f12d019554f",
+  "remote_script_sha256": "0909b126905bb0e5cd4ef9576a0163e8a993e5bd1acf51b60558c158018ac430",
+  "local_script_sha256": "cf8a874e0e982473aa8b9edb060dca9f8402a1dc3fbb8c70950fdb9ad0ebd793"
+}
