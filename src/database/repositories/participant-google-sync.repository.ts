@@ -94,6 +94,15 @@ export class ParticipantGoogleSyncRepository {
     this.db.prepare('DELETE FROM participant_google_sync WHERE user_id = ? AND event_id = ?').run(userId, eventId);
   }
 
+  /** Delete only the mapping of the copy that was actually addressed. */
+  deleteByTarget(userId: number, eventId: number, calendarId: string, googleEventId: string): void {
+    this.db
+      .prepare(
+        'DELETE FROM participant_google_sync WHERE user_id = ? AND event_id = ? AND google_calendar_id = ? AND google_event_id = ?',
+      )
+      .run(userId, eventId, calendarId, googleEventId);
+  }
+
   deleteByEvent(eventId: number): void {
     this.db.prepare('DELETE FROM participant_google_sync WHERE event_id = ?').run(eventId);
   }

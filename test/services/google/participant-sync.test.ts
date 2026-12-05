@@ -1,5 +1,5 @@
 import { Database } from 'bun:sqlite';
-import { beforeEach, describe, expect, mock, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, mock, test } from 'bun:test';
 import { migrations } from '../../../src/database/migrations.ts';
 import { EventRepository } from '../../../src/database/repositories/event.repository.ts';
 import { GoogleCalendarRepository } from '../../../src/database/repositories/google-calendar.repository.ts';
@@ -7,6 +7,7 @@ import { GoogleSyncRepository } from '../../../src/database/repositories/google-
 import { ParticipantGoogleSyncRepository } from '../../../src/database/repositories/participant-google-sync.repository.ts';
 import { runMigrations } from '../../../src/database/schema.ts';
 import { SyncService } from '../../../src/services/google/sync-service.ts';
+import { makeGoogleApi } from '../../helpers/google-sync-mocks.ts';
 
 function createMockApi() {
   return {
@@ -45,6 +46,8 @@ describe('SyncService.pushParticipantEvent', () => {
     participantSyncRepo = new ParticipantGoogleSyncRepository(db);
     service = new SyncService(db, eventRepo, syncRepo, calendarRepo);
   });
+
+  afterEach(() => db.close());
 
   test('create pushes event to participant Google Calendar', async () => {
     const api = createMockApi();
@@ -102,42 +105,54 @@ describe('SyncService.pushParticipantEvent', () => {
     expect(record!.google_event_id).toBe('g-participant-1');
   });
 
-  test('delete removes event from Google and cleans up sync record', async () => {
+  test('delete removes only the explicitly captured Google copy', async () => {
     participantSyncRepo.upsert(2, 1, {
       google_event_id: 'g-to-delete',
       google_calendar_id: 'primary',
       sync_status: 'synced',
     });
     const api = createMockApi();
-    await service.pushParticipantEvent(api as never, 2, 1, 'delete', participantSyncRepo);
+    await service.pushParticipantEvent(makeGoogleApi(api), 2, 1, 'delete', participantSyncRepo, {
+      googleEventId: 'g-to-delete',
+      calendarId: 'primary',
+    });
 
     expect(api.deleteEvent).toHaveBeenCalledWith('primary', 'g-to-delete');
     expect(participantSyncRepo.getByUserAndEvent(2, 1)).toBeNull();
   });
 
-  test('delete without sync record is a no-op', async () => {
+  test('delete without a captured target retains uncertainty instead of confirming absence', async () => {
     const api = createMockApi();
-    await service.pushParticipantEvent(api as never, 2, 1, 'delete', participantSyncRepo);
+    await expect(service.pushParticipantEvent(makeGoogleApi(api), 2, 1, 'delete', participantSyncRepo)).rejects.toThrow(
+      'no proven original target',
+    );
 
     expect(api.deleteEvent).not.toHaveBeenCalled();
+    db.run("UPDATE sync_log SET created_at = datetime('now', '-60 days')");
+    syncRepo.pruneOldLogs(30);
+    expect(syncRepo.getRecentLogs(2, 10)[0]?.details).toContain('"requiresReconciliation":true');
   });
 
-  test('delete handles 404 from Google gracefully', async () => {
+  test.each([404, 410])('participant DELETE status %s preserves access uncertainty', async (code) => {
     participantSyncRepo.upsert(2, 1, {
       google_event_id: 'g-gone',
       google_calendar_id: 'primary',
       sync_status: 'synced',
     });
     const api = createMockApi();
-    api.deleteEvent.mockImplementation(() => {
-      const err = new Error('Not Found') as Error & { code: number };
-      err.code = 404;
-      return Promise.reject(err);
+    const error = Object.assign(new Error('Synthetic delete status'), { code });
+    api.deleteEvent.mockImplementation(() => Promise.reject(error));
+    const deletion = service.pushParticipantEvent(makeGoogleApi(api), 2, 1, 'delete', participantSyncRepo, {
+      googleEventId: 'g-gone',
+      calendarId: 'primary',
     });
-    await service.pushParticipantEvent(api as never, 2, 1, 'delete', participantSyncRepo);
-
-    // Record should still be cleaned up
-    expect(participantSyncRepo.getByUserAndEvent(2, 1)).toBeNull();
+    if (code === 404) {
+      await expect(deletion).rejects.toBe(error);
+      expect(participantSyncRepo.getByUserAndEvent(2, 1)?.google_event_id).toBe('g-gone');
+    } else {
+      await deletion;
+      expect(participantSyncRepo.getByUserAndEvent(2, 1)).toBeNull();
+    }
   });
 
   test('create with non-existent event is a no-op', async () => {

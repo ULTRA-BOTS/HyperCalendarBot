@@ -664,7 +664,10 @@ describe('durable provider circuit', () => {
     await ask();
     await ask();
 
-    expect(incidentNotices()).toHaveLength(1);
+    // Ordinary 429 backoff still uses the legacy circuit notice; it is not a spent-account fact.
+    expect(incidentNotices()).toHaveLength(0);
+    expect(notices).toHaveLength(1);
+    expect(notices[0]).toContain('Claude');
     expect(claude.requestedModels).toHaveLength(1);
   });
 

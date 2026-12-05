@@ -19,6 +19,14 @@ The dry run identifies the action and whether it can retry the retained failed j
 
 A distinct new edit can schedule its normal push. The repair command cannot apply an old payload over that newer target. There is no bulk automatic reset of failed pushes.
 
+## Original deletion target
+
+DELETE authority comes from the complete calendar/event pair saved in the original job payload. The worker and terminal receipt retain that pair even when the current mapping changes. A later mapping, the current primary-calendar alias, or a failure-time observation cannot supply a missing target. An explicit repair checks this original-target proof before restoring a Redis job; the worker checks it before OAuth and the Google call.
+
+ID-less jobs and legacy failure receipts without that proof remain unresolved and available for inspection, but the repair command refuses to replay them. Successful participant deletion removes a matching local mapping with one conditional SQL DELETE statement. This does not atomically acknowledge the repair receipt, establish a connection generation or protect every same-value row replacement. In-flight revision work remains in [GH-692](https://github.com/alex-mextner/HyperCalendarBot/issues/692); broader operation ownership remains in [GH-274](https://github.com/alex-mextner/HyperCalendarBot/issues/274) and [GH-1065](https://github.com/alex-mextner/HyperCalendarBot/issues/1065).
+
+A confirmed new CREATE stores the calendar actually used with the returned Google event ID. Historical missing calendars remain missing; an UPDATE acknowledgement does not backfill an unproven target.
+
 ## Incoming changes while a local push is unsettled
 
 For a bot-marked owner or participant copy, pending/failed local intent wins until its push settles. A marked copy with a different version is not accepted as an edit baseline. Existing participant links are marked pending synchronously before notifying participants or queuing their updates. Once linked copies are synced and their marker version matches, real Google edits continue to apply. Failed local pushes are also protected when the Google object predates the bot marker.

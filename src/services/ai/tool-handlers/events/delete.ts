@@ -205,15 +205,20 @@ async function deleteOwnEvent(
   const refusal = unconfirmedDeleteRefusal(ctx, input.event_id);
   if (refusal) return refusal;
 
-  // Remove from all participants' Google Calendars before deleting (parallel)
-  const push = ctx.google?.scheduleParticipantPush;
-  if (push && ctx.participantRepo) {
+  const ownerDeleteTarget = event.google_event_id
+    ? { googleEventId: event.google_event_id, calendarId: event.google_calendar_id ?? undefined }
+    : undefined;
+  const ownerPush = ctx.google?.schedulePush;
+  const participantPush = ctx.google?.scheduleParticipantPush;
+  const participantDispatch = participantPush && ctx.participantRepo ? 'caller' : 'notifier';
+  // This caller handles only the Google dispatch for which it has a concrete capability.
+  if (participantPush && ctx.participantRepo) {
     const participantIds = ctx.participantRepo
       .getByEvent(input.event_id)
-      .filter((p) => p.status === 'accepted' && p.user_id !== userId)
+      .filter((p) => p.status !== 'declined' && p.user_id !== userId)
       .map((p) => p.user_id);
     await pushEventToUsers(
-      push,
+      participantPush,
       participantIds,
       input.event_id,
       'delete',
@@ -222,12 +227,14 @@ async function deleteOwnEvent(
     );
   }
 
-  const googleEventId = event.google_event_id ?? undefined;
-  ctx.eventService.deleteEvent(input.event_id, userId);
+  ctx.eventService.deleteEvent(input.event_id, userId, {
+    owner: ownerPush ? 'caller' : 'notifier',
+    participants: participantDispatch,
+  });
 
-  if (ctx.google?.schedulePush && googleEventId) {
+  if (ownerPush) {
     try {
-      await ctx.google.schedulePush(userId, input.event_id, 'delete', { googleEventId });
+      await ownerPush(userId, input.event_id, 'delete', ownerDeleteTarget);
     } catch (err) {
       logger.error({ err }, 'schedulePush failed');
     }

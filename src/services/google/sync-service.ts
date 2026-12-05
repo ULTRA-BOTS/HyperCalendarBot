@@ -14,6 +14,7 @@ import type { EventChangeNotifier } from '../event/event-change-notifier.ts';
 import { expandRecurrence } from '../event/recurrence.ts';
 import { type GoogleCalendarApi, googleGoneStatus } from './calendar-api.ts';
 import { computeEventDiff, snapshotFromCalendarEvent, snapshotFromGoogleLocal } from './change-detection.ts';
+import { capturedGoogleDeleteTarget, UnprovenGoogleDeleteTargetError } from './delete-target.ts';
 import {
   BOT_EVENT_MARKER,
   type GoogleEvent,
@@ -407,6 +408,7 @@ export class SyncService {
 
     await this.ensureCopy(api, calendarId, eventId, localToGoogle(event), (copy) => {
       this.eventRepo.updateSyncFields(eventId, {
+        google_calendar_id: calendarId,
         google_event_id: copy.id,
         google_etag: copy.etag ?? undefined,
         sync_status: 'synced',
@@ -1003,19 +1005,35 @@ export class SyncService {
     participantSyncRepo: ParticipantGoogleSyncRepository,
     knownCopy?: { googleEventId?: string; calendarId?: string | null },
   ): Promise<void> {
-    const syncRecord = participantSyncRepo.getByUserAndEvent(participantUserId, eventId);
-    const googleEventId = syncRecord?.google_event_id ?? knownCopy?.googleEventId;
-    if (!googleEventId) {
-      participantSyncRepo.delete(participantUserId, eventId);
-      return;
+    const target = capturedGoogleDeleteTarget(knownCopy);
+    if (!target) {
+      const observed = participantSyncRepo.getByUserAndEvent(participantUserId, eventId);
+      this.syncRepo.logSync({
+        user_id: participantUserId,
+        event_id: eventId,
+        google_event_id: observed?.google_event_id ?? undefined,
+        direction: 'push',
+        action: 'delete',
+        details: JSON.stringify({
+          kind: 'google_delete_reconciliation',
+          requiresReconciliation: true,
+          originalTarget: knownCopy ?? null,
+          observedTarget: observed
+            ? { calendarId: observed.google_calendar_id, googleEventId: observed.google_event_id }
+            : null,
+          targetProvenance: 'unproven_current_binding',
+        }),
+      });
+      throw new UnprovenGoogleDeleteTargetError();
     }
-    const calendarId = syncRecord?.google_calendar_id ?? knownCopy?.calendarId ?? 'primary';
+    const { calendarId, googleEventId } = target;
     try {
       await api.deleteEvent(calendarId, googleEventId);
     } catch (err) {
-      if (googleGoneStatus(err) === null) throw err;
+      // A 404 can mean lost calendar access; only an explicit gone response confirms deletion.
+      if (googleGoneStatus(err) !== 410) throw err;
     }
-    participantSyncRepo.delete(participantUserId, eventId);
+    participantSyncRepo.deleteByTarget(participantUserId, eventId, calendarId, googleEventId);
     this.syncRepo.logSync({
       user_id: participantUserId,
       event_id: eventId,

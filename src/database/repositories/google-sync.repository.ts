@@ -111,9 +111,16 @@ export class GoogleSyncRepository {
     this.db
       .prepare(`DELETE FROM sync_log WHERE created_at < datetime('now', '-' || ? || ' days')
       AND NOT CASE WHEN json_valid(details) THEN COALESCE(
-        json_extract(details, '$.kind') = 'push_failed'
-        AND json_extract(details, '$.resolvedAt') IS NULL
-        AND json_extract(details, '$.superseded') = 0, 0)
+        json_extract(details, '$.resolvedAt') IS NULL
+        AND (
+          (json_extract(details, '$.kind') = 'push_failed' AND (
+            json_extract(details, '$.superseded') = 0 OR
+            json_extract(details, '$.requiresReconciliation') = 1 OR
+            json_extract(details, '$.payload.action') = 'delete'
+          )) OR
+          (json_extract(details, '$.kind') = 'google_delete_reconciliation' AND
+            json_extract(details, '$.requiresReconciliation') = 1)
+        ), 0)
       ELSE 0 END`)
       .run(daysOld);
   }

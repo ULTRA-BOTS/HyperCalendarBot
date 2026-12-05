@@ -8,7 +8,7 @@
 
 ## What it does
 
-A Telegram bot that manages your personal and group calendars through natural language. Type "Remind me about standup tomorrow at 10am" — the bot parses it, stores it, and reminds you when the time comes. Everything runs through a 3-layer pipeline: pre-approved intent matching (no AI cost, instant response) → Anthropic (Claude) SDK agent → intent learning from successful interactions.
+A Telegram bot that manages your personal and group calendars through natural language. Type "Remind me about standup tomorrow at 10am" — the bot parses it, stores it, and reminds you when the time comes. Everything runs through a 3-layer pipeline: pre-approved intent matching (no AI cost, instant response) → AI agent with configured provider chains → intent learning from successful interactions.
 
 **Languages**: English and Russian.
 
@@ -24,7 +24,7 @@ A Telegram bot that manages your personal and group calendars through natural la
 - Public holidays for ~150 countries
 
 ### AI Agent
-- Anthropic SDK streaming agent with 40+ tools (model configurable via `AI_MODEL`)
+- Streaming AI agent with 40+ tools and configurable SMART and FAST provider chains (`AI_SMART_CHAIN`, `AI_FAST_CHAIN`)
 - Up to 15 tool-use rounds per message
 - Intent learning: after each AI interaction a fast model extracts a reusable pattern; admin approves it → future identical requests skip AI entirely (instant response, zero API cost)
 - System prompt adapts to user context (timezone, language, secretary access, group mode)

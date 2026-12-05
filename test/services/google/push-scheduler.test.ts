@@ -118,11 +118,19 @@ describe('createPushScheduler', () => {
     mockGetSyncState.mockReturnValueOnce(makeActiveState());
     const { syncRepo, eventRepo, queue } = makeDeps();
     const schedulePush = createPushScheduler(syncRepo, eventRepo, queue);
-    await schedulePush(1, 10, 'delete', { googleEventId: 'goog-456' });
+    await schedulePush(1, 10, 'delete', { googleEventId: 'goog-456', calendarId: 'original-calendar' });
     expect(mockUpdateSyncFields).not.toHaveBeenCalled();
     const [, jobData] = mockQueueAdd.mock.calls[0] as unknown as [string, { action: string; googleEventId: string }];
     expect(jobData.action).toBe('delete');
     expect(jobData.googleEventId).toBe('goog-456');
+    expect(mockQueueAdd).toHaveBeenCalledWith('push-event', {
+      type: 'push-event',
+      userId: 1,
+      eventId: 10,
+      action: 'delete',
+      googleEventId: 'goog-456',
+      calendarId: 'original-calendar',
+    });
   });
 
   test('delete without googleEventId queues job without googleEventId field', async () => {

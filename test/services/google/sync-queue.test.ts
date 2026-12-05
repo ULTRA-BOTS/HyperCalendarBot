@@ -460,7 +460,14 @@ describe('google-sync job processor — job types', () => {
     await capturedProcessor({
       id: 'j26d',
       name: 'push-event',
-      data: { type: 'push-event', userId: 1, eventId: 99, action: 'delete', googleEventId: 'goog-abc' },
+      data: {
+        type: 'push-event',
+        userId: 1,
+        eventId: 99,
+        action: 'delete',
+        googleEventId: 'goog-abc',
+        calendarId: 'primary',
+      },
       attemptsMade: 0,
     });
     expect(mockPushEvent).not.toHaveBeenCalled();

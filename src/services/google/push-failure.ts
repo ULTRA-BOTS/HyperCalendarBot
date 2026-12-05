@@ -22,6 +22,12 @@ const PushPayloadSchema = z.object({
   googleEventId: z.string().optional(),
 });
 
+const ObservedDeleteTargetSchema = z.object({
+  provenance: z.literal('unproven_current_binding'),
+  googleEventId: z.string().min(1),
+  calendarId: z.string().min(1).nullable(),
+});
+
 export const PushFailureReceiptCodec = jsonCodec(
   z.object({
     kind: z.literal('push_failed'),
@@ -32,6 +38,9 @@ export const PushFailureReceiptCodec = jsonCodec(
     payload: PushPayloadSchema,
     fingerprint: z.string(),
     superseded: z.boolean(),
+    deleteTargetProvenance: z.enum(['captured_payload', 'unproven']).optional(),
+    observedTarget: ObservedDeleteTargetSchema.optional(),
+    requiresReconciliation: z.boolean().optional(),
     resolvedAt: z.string().optional(),
   }),
 );
@@ -40,6 +49,8 @@ export type PushFailureReceipt = z.infer<typeof PushFailureReceiptCodec>;
 export interface PushAttempt {
   payload: z.infer<typeof PushPayloadSchema>;
   fingerprint: string;
+  deleteTargetProvenance?: 'captured_payload' | 'unproven';
+  observedTarget?: z.infer<typeof ObservedDeleteTargetSchema>;
   status: SyncStatus | null;
   eventExists: boolean;
   failureLogId?: number;
@@ -58,12 +69,18 @@ type PushLink = Pick<CalendarEvent, 'google_event_id' | 'google_calendar_id' | '
 type PushPayload = z.infer<typeof PushPayloadSchema>;
 
 function pushTarget(payload: PushPayload, link: PushLink | null | undefined): PushPayload {
-  const directDelete = payload.type === 'push-event' && payload.action === 'delete' && payload.googleEventId;
-  const googleId = directDelete ? payload.googleEventId : (link?.google_event_id ?? payload.googleEventId);
-  const calendarId = directDelete
-    ? (payload.calendarId ?? 'primary')
-    : (link?.google_calendar_id ?? payload.calendarId ?? 'primary');
-  return { ...payload, calendarId, ...(googleId ? { googleEventId: googleId } : {}) };
+  const deleting = payload.action === 'delete';
+  const googleId = deleting ? payload.googleEventId : (link?.google_event_id ?? payload.googleEventId);
+  const calendarId = deleting ? payload.calendarId : (link?.google_calendar_id ?? payload.calendarId ?? 'primary');
+  // Stable field order also matches the parsed receipt; a missing DELETE target stays missing.
+  return {
+    type: payload.type,
+    userId: payload.userId,
+    eventId: payload.eventId,
+    action: payload.action,
+    calendarId,
+    googleEventId: googleId,
+  };
 }
 
 function targetFingerprint(
@@ -87,6 +104,25 @@ function targetFingerprint(
     .digest('hex');
 }
 
+function deleteTargetEvidence(
+  payload: PushPayload,
+  link: PushLink | null | undefined,
+): Pick<PushAttempt, 'deleteTargetProvenance' | 'observedTarget'> {
+  if (payload.action !== 'delete') return {};
+  return {
+    deleteTargetProvenance: payload.googleEventId && payload.calendarId ? 'captured_payload' : 'unproven',
+    ...(link?.google_event_id
+      ? {
+          observedTarget: {
+            provenance: 'unproven_current_binding',
+            googleEventId: link.google_event_id,
+            calendarId: link.google_calendar_id ?? null,
+          },
+        }
+      : {}),
+  };
+}
+
 /** A repair of an old receipt must never replace a newer target. */
 export class StalePushRetryError extends UnrecoverableError {}
 
@@ -107,6 +143,7 @@ export class GooglePushFailures {
     return {
       payload: target,
       fingerprint: targetFingerprint(target, event, link),
+      ...deleteTargetEvidence(payload, link),
       status: link?.sync_status ?? null,
       eventExists: !!event,
       failureLogId: data.failureLogId,
@@ -133,6 +170,15 @@ export class GooglePushFailures {
   assertRetryCurrent(receiptId: number, attempt: PushAttempt | null): PushFailureReceipt {
     const row = this.deps.syncRepo.getLogById(receiptId);
     const parsed = PushFailureReceiptCodec.safeParse(row?.details);
+    if (
+      parsed.success &&
+      parsed.data.payload.action === 'delete' &&
+      (parsed.data.deleteTargetProvenance !== 'captured_payload' ||
+        !parsed.data.payload.googleEventId ||
+        !parsed.data.payload.calendarId)
+    ) {
+      throw new StalePushRetryError('The failed delete has no proven original target; reconciliation is required');
+    }
     if (
       !parsed.success ||
       parsed.data.superseded ||
@@ -185,11 +231,14 @@ export class GooglePushFailures {
           payload,
           fingerprint: attempt.fingerprint,
           superseded: !applicable,
+          deleteTargetProvenance: attempt.deleteTargetProvenance,
+          observedTarget: attempt.observedTarget,
+          ...(payload.action === 'delete' ? { requiresReconciliation: true } : {}),
         };
         this.deps.syncRepo.logSync({
           user_id: payload.userId,
           event_id: payload.eventId,
-          google_event_id: payload.googleEventId,
+          google_event_id: payload.googleEventId ?? attempt.observedTarget?.googleEventId,
           direction: 'push',
           action: payload.action,
           details: JSON.stringify(receipt),
@@ -201,6 +250,31 @@ export class GooglePushFailures {
     const lang = this.deps.getUserLang?.(payload.userId) ?? 'en';
     await this.deps.sendMessage(payload.userId, t(lang).gcal_push_failed).catch((err) => {
       syncLogger.error({ err, jobId }, 'Failed to deliver terminal Google push notice');
+    });
+  }
+
+  /** Queue completion cannot erase a DELETE merely because its original account is unavailable. */
+  retainUnavailableDelete(attempt: PushAttempt | null, jobId: string | undefined): void {
+    if (!attempt || attempt.payload.action !== 'delete') {
+      throw new UnrecoverableError('Cannot retain Google delete without its captured operation');
+    }
+    this.deps.syncRepo.logSync({
+      user_id: attempt.payload.userId,
+      event_id: attempt.payload.eventId,
+      google_event_id: attempt.payload.googleEventId,
+      direction: 'push',
+      action: 'delete',
+      details: JSON.stringify({
+        kind: 'google_delete_reconciliation',
+        reason: 'connection_unavailable',
+        attemptPhase: 'not_started',
+        requiresReconciliation: true,
+        jobId: jobId ?? null,
+        payload: attempt.payload,
+        fingerprint: attempt.fingerprint,
+        deleteTargetProvenance: attempt.deleteTargetProvenance,
+        observedTarget: attempt.observedTarget,
+      }),
     });
   }
 

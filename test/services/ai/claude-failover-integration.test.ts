@@ -15,6 +15,7 @@ import { admitSlot, createRoundState, runAdmittedAttempt } from '../../../src/se
 import { _resetStreamingUsageCompatibilityForTest, streamingSlot } from '../../../src/services/ai/streaming/slot.ts';
 import { configureAiUsageRecording, flushAiUsageEvents } from '../../../src/services/ai/usage-recorder.ts';
 
+const savedEnv = { ...process.env };
 const actualNow = performance.now.bind(performance);
 const actualCircuitNow = providerCircuitClock.now;
 const events: AiUsageEvent[] = [];
@@ -54,6 +55,8 @@ function state(fast = false, cap = 2000) {
   );
 }
 beforeEach(() => {
+  // The real admission path reads required application configuration; CI has no local .env.
+  Object.assign(process.env, { BOT_TOKEN: 'test-token', REDIS_URL: 'redis://localhost:6379' });
   events.length = 0;
   resetProviderCircuit();
   resetEligibility();
@@ -66,6 +69,7 @@ beforeEach(() => {
   });
 });
 afterEach(() => {
+  process.env = { ...savedEnv };
   configureAiUsageRecording(null);
   resetProviderCircuit();
   resetEligibility();

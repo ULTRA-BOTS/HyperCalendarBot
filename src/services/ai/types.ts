@@ -105,7 +105,7 @@ export interface GoogleCapability {
     userId: number,
     eventId: number,
     action: 'create' | 'update' | 'delete',
-    opts?: { googleEventId?: string },
+    opts?: { googleEventId?: string; calendarId?: string },
   ) => Promise<void>;
   scheduleParticipantPush?: (
     participantUserId: number,

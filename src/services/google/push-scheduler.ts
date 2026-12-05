@@ -18,10 +18,12 @@ export function createPushScheduler(
     userId: number,
     eventId: number,
     action: 'create' | 'update' | 'delete',
-    opts?: { googleEventId?: string },
+    opts?: { googleEventId?: string; calendarId?: string },
   ): Promise<void> {
     const syncState = syncRepo.getSyncState(userId);
-    if (syncState?.status !== 'active') return;
+    // A saved DELETE obligation survives disabled sync; only the worker may decide whether I/O is possible.
+    const deletingCapturedCopy = action === 'delete' && (opts !== undefined || syncState !== null);
+    if (syncState?.status !== 'active' && !deletingCapturedCopy) return;
 
     let effectiveAction = action;
 
@@ -44,6 +46,7 @@ export function createPushScheduler(
     };
     if (action === 'delete' && opts?.googleEventId) {
       jobData.googleEventId = opts.googleEventId;
+      jobData.calendarId = opts.calendarId;
     }
 
     await queue.add('push-event', jobData);
@@ -60,8 +63,11 @@ export function createParticipantPushScheduler(
     eventId: number,
     action: 'create' | 'update' | 'delete',
   ): Promise<void> {
+    // Capture before eligibility checks and before the domain delete can cascade the mapping away.
+    const deleteCopy = action === 'delete' ? participantSyncRepo.getByUserAndEvent(participantUserId, eventId) : null;
     const syncState = syncRepo.getSyncState(participantUserId);
-    if (syncState?.status !== 'active') return;
+    const deletingCapturedCopy = action === 'delete' && (deleteCopy !== null || syncState !== null);
+    if (syncState?.status !== 'active' && !deletingCapturedCopy) return;
 
     if (action === 'create') {
       participantSyncRepo.upsert(participantUserId, eventId, {
@@ -84,10 +90,9 @@ export function createParticipantPushScheduler(
     const job: GoogleSyncJobData = { type: 'push-participant-event', userId: participantUserId, eventId, action };
     if (action === 'delete') {
       // The event delete removes this row before the worker runs; carry the copy's identity.
-      const copy = participantSyncRepo.getByUserAndEvent(participantUserId, eventId);
-      if (copy?.google_event_id) {
-        job.googleEventId = copy.google_event_id;
-        job.calendarId = copy.google_calendar_id;
+      if (deleteCopy?.google_event_id) {
+        job.googleEventId = deleteCopy.google_event_id;
+        job.calendarId = deleteCopy.google_calendar_id;
       }
     }
     await queue.add('push-participant-event', job);

@@ -10,7 +10,7 @@ import { logger } from '../../utils/logger.ts';
 import { computeEventDiff, snapshotFromCalendarEvent } from '../google/change-detection.ts';
 import type { ReminderMaterializer } from '../notification/materializer.ts';
 import type { DomainEventBus } from '../scheduled/domain-event-bus.ts';
-import type { ChangeNotifierOptions, EventChangeNotifier } from './event-change-notifier.ts';
+import type { ChangeNotifierOptions, EventChangeNotifier, GoogleDeleteDispatch } from './event-change-notifier.ts';
 import {
   computeFreeSpans,
   isWithinMembership,
@@ -170,12 +170,14 @@ export class EventService {
     return updated;
   }
 
-  deleteEvent(id: number, userId: number): boolean {
+  deleteEvent(id: number, userId: number, googleDeleteDispatch?: GoogleDeleteDispatch): boolean {
     const event = this.eventRepo.findById(id, userId);
     if (this.changeNotifier && event) {
-      this.changeNotifier.onEventDeleted({ event, source: 'bot' }).catch((err) => {
-        logger.error({ err, eventId: id }, 'EventChangeNotifier.onEventDeleted failed');
-      });
+      this.changeNotifier
+        .onEventDeleted({ event, source: 'bot', ...(googleDeleteDispatch ? { googleDeleteDispatch } : {}) })
+        .catch((err) => {
+          logger.error({ err, eventId: id }, 'EventChangeNotifier.onEventDeleted failed');
+        });
     }
     if (this.materializer) {
       this.materializer.deleteForEvent(id);

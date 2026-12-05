@@ -237,7 +237,7 @@ describe('Google deletions reach the bot (#844)', () => {
     return calendarRepo.getCalendarByGoogleId(USER, calendarId)!.sync_token;
   }
 
-  /** The production path: the bot creates the event and pushes it; no calendar id is stored for it. */
+  /** Create through the real push, then model a historical row whose calendar was never saved. */
   async function createAndPush(
     google: GoogleDouble,
     overrides: { recurrence_rule?: string; start_at?: string; all_day?: boolean; timezone?: string } = {},
@@ -254,6 +254,9 @@ describe('Google deletions reach the bot (#844)', () => {
     });
     eventRepo.updateSyncFields(event.id, { sync_status: 'pending_push' });
     await service.pushEvent(google.api, USER, event.id, 'create');
+    expect(eventRepo.findById(event.id, USER)?.google_calendar_id).toBe('primary');
+    // Keep the original legacy-null pull coverage; this is fixture setup, never a production backfill.
+    db.run('UPDATE events SET google_calendar_id = NULL WHERE id = ?', [event.id]);
     // Pushed long ago: a reconcile keeps only what was synced around the time of its read.
     eventRepo.updateSyncFields(event.id, { last_synced_at: '2026-01-01T00:00:00.000Z' });
     const pushed = eventRepo.findById(event.id, USER)!;

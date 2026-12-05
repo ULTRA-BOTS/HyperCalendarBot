@@ -94,7 +94,7 @@ export interface MessageHandlerDeps {
     userId: number,
     eventId: number,
     action: 'create' | 'update' | 'delete',
-    opts?: { googleEventId?: string },
+    opts?: { googleEventId?: string; calendarId?: string },
   ) => Promise<void>;
   googleScheduleParticipantPush?: (
     participantUserId: number,

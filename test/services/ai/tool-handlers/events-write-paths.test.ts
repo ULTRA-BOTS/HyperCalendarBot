@@ -220,8 +220,9 @@ describe('event write handlers', () => {
   });
 
   describe('handleDeleteEvent — Google fan-out and decline', () => {
-    test('removes the event from accepted participants’ calendars, then the owner’s by Google id', async () => {
+    test('dispatches every non-declined copy once and preserves the owner calendar pair', async () => {
       const event = createOwnEvent('g-evt-1');
+      new EventRepository(db).updateSyncFields(event.id, { google_calendar_id: 'original-owner-calendar' });
       const participantRepo = new ParticipantRepository(db);
       participantRepo.add(event.id, ACCEPTED_USER, 'accepted');
       participantRepo.add(event.id, PENDING_USER, 'pending');
@@ -233,11 +234,20 @@ describe('event write handlers', () => {
 
       expect(result.success).toBe(true);
       expect(result.effect).toEqual({ kind: 'event_deleted' });
-      expect(pushed).toEqual([{ userId: ACCEPTED_USER, eventId: event.id, action: 'delete' }]);
-      expect(schedulePush).toHaveBeenCalledWith(USER_ID, event.id, 'delete', { googleEventId: 'g-evt-1' });
+      expect(pushed).toHaveLength(2);
+      expect(pushed).toEqual(
+        expect.arrayContaining([
+          { userId: ACCEPTED_USER, eventId: event.id, action: 'delete' },
+          { userId: PENDING_USER, eventId: event.id, action: 'delete' },
+        ]),
+      );
+      expect(schedulePush).toHaveBeenCalledWith(USER_ID, event.id, 'delete', {
+        googleEventId: 'g-evt-1',
+        calendarId: 'original-owner-calendar',
+      });
     });
 
-    test('an event with no Google id is not scheduled for an owner-calendar delete', async () => {
+    test('an event with no Google id retains an owner deletion obligation without inventing its target', async () => {
       const event = createOwnEvent();
       const { push } = recordingPush();
       const schedulePush = mock(async () => {});
@@ -245,7 +255,7 @@ describe('event write handlers', () => {
 
       await handleDeleteEvent(withGoogle(push, schedulePush), { event_id: event.id });
 
-      expect(schedulePush).not.toHaveBeenCalled();
+      expect(schedulePush).toHaveBeenCalledWith(USER_ID, event.id, 'delete', undefined);
     });
 
     test('a failing participant push does not stop the delete', async () => {

@@ -17,9 +17,17 @@ import { parseRedisUrl } from '../../utils/redis.ts';
 import { EventChangeNotifier } from '../event/event-change-notifier.ts';
 import type { ReminderMaterializer } from '../notification/materializer.ts';
 import { GoogleCalendarApi } from './calendar-api.ts';
+import { capturedGoogleDeleteTarget, UnprovenGoogleDeleteTargetError } from './delete-target.ts';
 import type { GoogleOAuthService } from './oauth.ts';
 import { GooglePushFailures, StalePushRetryError } from './push-failure.ts';
 import { SyncService } from './sync-service.ts';
+
+function requireCapturedDeleteTarget(data: GoogleSyncJobData): void {
+  if (data.type !== 'push-event' && data.type !== 'push-participant-event') return;
+  if (data.action === 'delete' && !capturedGoogleDeleteTarget(data)) {
+    throw new UnprovenGoogleDeleteTargetError();
+  }
+}
 
 export type GoogleSyncJobType =
   | 'initial-sync'
@@ -159,7 +167,7 @@ export function createGoogleSyncQueue(deps: GoogleSyncQueueDeps) {
     return false;
   }
 
-  /** undefined when the user is not connected to Google or revoked the token: the job is skipped, not failed. */
+  /** No client means no external write; captured DELETE obligations are retained by the worker. */
   async function authClientOrSkip(userId: number, type: GoogleSyncJobType): Promise<OAuth2Client | undefined> {
     try {
       return await deps.oauthService.getAuthClient(userId);
@@ -277,18 +285,27 @@ export function createGoogleSyncQueue(deps: GoogleSyncQueueDeps) {
 
       let attempt = pushFailures.capture(job.data);
       try {
+        requireCapturedDeleteTarget(job.data);
         const authClient = await authClientOrSkip(userId, type);
         if (!authClient && job.data.failureLogId !== undefined) {
           throw new UnrecoverableError('Google connection unavailable; this push repair remains failed');
         }
-        if (!authClient) return;
+        if (!authClient) {
+          if (job.data.action === 'delete' && (type === 'push-event' || type === 'push-participant-event')) {
+            pushFailures.retainUnavailableDelete(attempt, job.id);
+          }
+          return;
+        }
         const api = deps.createCalendarApi ? deps.createCalendarApi(authClient) : new GoogleCalendarApi(authClient);
         attempt = pushFailures.begin(job.data);
         await runApiJob(api, job.data);
         pushFailures.complete(job.data);
       } catch (err) {
         applyGoogleRetryDelay(job, err);
-        if (!(err instanceof StalePushRetryError) && job.attemptsMade + 1 >= (job.opts?.attempts ?? 5)) {
+        if (
+          !(err instanceof StalePushRetryError) &&
+          (err instanceof UnprovenGoogleDeleteTargetError || job.attemptsMade + 1 >= (job.opts?.attempts ?? 5))
+        ) {
           await pushFailures.record(attempt, job.id, job.attemptsMade + 1, err).catch((recordError) => {
             syncLogger.error({ err: recordError, jobId: job.id }, 'Failed to persist terminal Google push');
           });

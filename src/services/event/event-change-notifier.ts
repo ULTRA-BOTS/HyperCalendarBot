@@ -16,6 +16,12 @@ import { expandRecurrence } from './recurrence.ts';
 
 export type ChangeSource = 'bot' | 'google_sync' | 'proposal_accept';
 
+/** Dispatch ownership only; this is not a receipt of queue acceptance or external completion. */
+export interface GoogleDeleteDispatch {
+  owner?: 'caller' | 'notifier';
+  participants?: 'caller' | 'notifier';
+}
+
 export interface ChangeNotifierOptions {
   skipProposalExpiry?: boolean;
   excludeUserIds?: number[];
@@ -171,8 +177,12 @@ export class EventChangeNotifier {
     source: ChangeSource;
     notifyParticipants?: boolean;
     committed?: Promise<void>;
+    googleDeleteDispatch?: GoogleDeleteDispatch;
   }): Promise<void> {
-    const { event, source, notifyParticipants = true, committed } = params;
+    const { event, source, notifyParticipants = true, committed, googleDeleteDispatch } = params;
+    const ownerDeleteTarget = event.google_event_id
+      ? { googleEventId: event.google_event_id, calendarId: event.google_calendar_id ?? undefined }
+      : {};
     if (event.owner_type !== 'user') return;
 
     const participants = this.deps.participantRepo.getByEvent(event.id);
@@ -217,6 +227,7 @@ export class EventChangeNotifier {
         });
       }
 
+      if (googleDeleteDispatch?.participants === 'caller') continue;
       const copy = copies.get(p.user_id);
       await this.deps.syncQueue
         .add('push-participant-event', {
@@ -233,13 +244,14 @@ export class EventChangeNotifier {
         });
     }
 
-    if (source === 'bot') {
+    if (source === 'bot' && googleDeleteDispatch?.owner !== 'caller') {
       await this.deps.syncQueue
         .add('push-event', {
           type: 'push-event',
           userId: event.user_id,
           eventId: event.id,
           action: 'delete',
+          ...ownerDeleteTarget,
         })
         .catch((err) => {
           logger.error({ err, eventId: event.id }, 'Failed to enqueue organizer GCal delete');
