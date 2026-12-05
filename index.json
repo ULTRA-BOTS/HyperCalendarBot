@@ -1,0 +1,98 @@
+{
+  "kind": "archival-snapshots-not-shipped-or-merged",
+  "project": "hypercalendarbot",
+  "batch": "002",
+  "sources": [
+    {
+      "id": "1aeabd69eef0",
+      "original_path": "/run/media/ultra/backups/home-ultra/work/hcb-app-provisional-20261123/anchor/.worktrees/app-infra-parent",
+      "head": null,
+      "files": 1632,
+      "manifest": "sources/1aeabd69eef0/manifest.json"
+    },
+    {
+      "id": "3292ccb6990b",
+      "original_path": "/run/media/ultra/backups/home-ultra/work/hcb-app-provisional-20261123/anchor/.worktrees/app-provisional",
+      "head": null,
+      "files": 1629,
+      "manifest": "sources/3292ccb6990b/manifest.json"
+    },
+    {
+      "id": "347b0601cc01",
+      "original_path": "/run/media/ultra/backups/home-ultra/work/hcb-contacts-20261123/compatibility-v6/anchor/.worktrees/compatibility-v6",
+      "head": null,
+      "files": 1626,
+      "manifest": "sources/347b0601cc01/manifest.json"
+    },
+    {
+      "id": "4a91433240dd",
+      "original_path": "/run/media/ultra/backups/home-ultra/work/hcb-connect-log-retention-20261123/anchor/.worktrees/connect-log-retention",
+      "head": null,
+      "files": 1631,
+      "manifest": "sources/4a91433240dd/manifest.json"
+    },
+    {
+      "id": "6263e668125e",
+      "original_path": "/run/media/ultra/backups/home-ultra/work/hcb-app-provisional-20261123/anchor/.worktrees/app-review-combined-20261124",
+      "head": null,
+      "files": 1641,
+      "manifest": "sources/6263e668125e/manifest.json"
+    },
+    {
+      "id": "9fbe93a59f4a",
+      "original_path": "/run/media/ultra/backups/home-ultra/work/hcb-app-provisional-20261123/anchor/.worktrees/app-provisional-v2",
+      "head": null,
+      "files": 1629,
+      "manifest": "sources/9fbe93a59f4a/manifest.json"
+    },
+    {
+      "id": "a73ff85933fe",
+      "original_path": "/run/media/ultra/backups/home-ultra/work/hcb-app-provisional-20261123/anchor/.worktrees/legacy-occurrence-c3-20261124",
+      "head": null,
+      "files": 1633,
+      "manifest": "sources/a73ff85933fe/manifest.json"
+    },
+    {
+      "id": "bca0851c11a2",
+      "original_path": "/run/media/ultra/backups/home-ultra/work/hcb-cancel-f3-f4-20261124/anchor/.worktrees/cancel-queue-routing",
+      "head": null,
+      "files": 1633,
+      "manifest": "sources/bca0851c11a2/manifest.json"
+    },
+    {
+      "id": "c15f718fbe04",
+      "original_path": "/run/media/ultra/backups/home-ultra/work/hcb-app-provisional-20261123/anchor/.worktrees/review-runner-docs-20261124",
+      "head": null,
+      "files": 1632,
+      "manifest": "sources/c15f718fbe04/manifest.json"
+    },
+    {
+      "id": "dbc4bb0257c2",
+      "original_path": "/run/media/ultra/backups/home-ultra/work/hcb-app-provisional-20261123/anchor/.worktrees/review-log-init-20261124",
+      "head": null,
+      "files": 1632,
+      "manifest": "sources/dbc4bb0257c2/manifest.json"
+    },
+    {
+      "id": "dd3e50d65ea7",
+      "original_path": "/run/media/ultra/backups/home-ultra/work/hcb-app-provisional-20261123/anchor/.worktrees/review-readiness-plans-20261124",
+      "head": null,
+      "files": 1632,
+      "manifest": "sources/dd3e50d65ea7/manifest.json"
+    }
+  ],
+  "required_source_refs": {
+    "refs/wip/ubuntu-backup-20261205/index/1aeabd69eef0": "289f54f586355cdd3d598778eb95a9db2ce26c5c",
+    "refs/wip/ubuntu-backup-20261205/index/3292ccb6990b": "ba49cd9a6ceb14e1cc073e41535818758d21f617",
+    "refs/wip/ubuntu-backup-20261205/index/347b0601cc01": "9c7d600aca8a46eee85503b52ede39aba4e14f1d",
+    "refs/wip/ubuntu-backup-20261205/index/4a91433240dd": "3de44875ae5af9e40a895615ca391ee5b3f5ec8f",
+    "refs/wip/ubuntu-backup-20261205/index/6263e668125e": "245d9a896a1755a3e99ed0e7bebcd3346147b48f",
+    "refs/wip/ubuntu-backup-20261205/index/9fbe93a59f4a": "60dc4ef55902fecb148abaf088d5d477085b9513",
+    "refs/wip/ubuntu-backup-20261205/index/a73ff85933fe": "a3c9c1e3c39410581816ea8d3750567af85f5188",
+    "refs/wip/ubuntu-backup-20261205/index/bca0851c11a2": "cf6881a911e4b783897c9cf87fcacba031d4c5a2",
+    "refs/wip/ubuntu-backup-20261205/index/c15f718fbe04": "03f68bc8a9f39904cf3fa88d520d57c8b10c2c20",
+    "refs/wip/ubuntu-backup-20261205/index/dbc4bb0257c2": "5b9f93fc70953ebd98af4d7f87a2b74fc4848155",
+    "refs/wip/ubuntu-backup-20261205/index/dd3e50d65ea7": "0a2301342bbdc2bc15758b44b063b6c35474e73a"
+  },
+  "collection_script_sha256": "772de66c0c123bb4aa4812baea24a670a3368a1ead12c8ed0c4ea1ec25213bbe"
+}
