@@ -1,0 +1,95 @@
+{
+  "version": 1,
+  "at": "2026-12-05T01:49:59.761166+00:00",
+  "entries_sha256": "adc49ddd9529d5e821ba8ecc9461edf40909523edbd1a1b0c42743cc1e5d53db",
+  "log": "/tmp/backup-archive-codec-epr2rmmz/execution.log",
+  "archives": [
+    {
+      "path": "common/source-000.tar.gz",
+      "name": "source-000.tar.gz",
+      "sha256": "2173fd6dd74d315ff7d11c5feb5ce79cc461ef9823fe6ed8147d1f41c44f9808",
+      "size": 372,
+      "source_payload_bytes": 245,
+      "member_count": 5
+    }
+  ],
+  "members": [
+    {
+      "local_source": "/home/ultra/work/backup-odroid-cleanup-20261205/copied/metadata/common/4a75c40ddd71/HEAD",
+      "original_path": "/mnt/wd500/home-offload/Documents/Codex/2026-10-06/task-7/HyperCalendarBot/.git/HEAD",
+      "archive_member": "common/4a75c40ddd71/HEAD",
+      "kind": "file",
+      "mode": 384,
+      "size": 21,
+      "sha256": "28d25bf82af4c0e2b72f50959b2beb859e3e60b9630a5e8c603dad4ddb2b6e80",
+      "source_kind": "file",
+      "source_mode": 384,
+      "source_device": 66313,
+      "source_inode": 22714205,
+      "source_mtime_ns": 1796431328763087845,
+      "archive": "source-000.tar.gz"
+    },
+    {
+      "local_source": "/home/ultra/work/backup-odroid-cleanup-20261205/copied/metadata/common/4a75c40ddd71/packed-refs",
+      "original_path": "/mnt/wd500/home-offload/Documents/Codex/2026-10-06/task-7/HyperCalendarBot/.git/packed-refs",
+      "archive_member": "common/4a75c40ddd71/packed-refs",
+      "kind": "file",
+      "mode": 384,
+      "size": 112,
+      "sha256": "392bc608940a2fceb9bcdbf51a74f2453d329bbcd421026ab47a25f1aaacefa9",
+      "source_kind": "file",
+      "source_mode": 384,
+      "source_device": 66313,
+      "source_inode": 22714206,
+      "source_mtime_ns": 1796431328763281030,
+      "archive": "source-000.tar.gz"
+    },
+    {
+      "local_source": "/home/ultra/work/backup-odroid-cleanup-20261205/copied/metadata/common/4a75c40ddd71/refs/heads/codex/offline-call-preflight",
+      "original_path": "/mnt/wd500/home-offload/Documents/Codex/2026-10-06/task-7/HyperCalendarBot/.git/refs/heads/codex/offline-call-preflight",
+      "archive_member": "common/4a75c40ddd71/refs/heads/codex/offline-call-preflight",
+      "kind": "file",
+      "mode": 384,
+      "size": 41,
+      "sha256": "a476178a6e6bafa915e574a05a7acc6d17f3ac2758bf927c6f70888909ab7610",
+      "source_kind": "file",
+      "source_mode": 384,
+      "source_device": 66313,
+      "source_inode": 22714214,
+      "source_mtime_ns": 1796431328933662983,
+      "archive": "source-000.tar.gz"
+    },
+    {
+      "local_source": "/home/ultra/work/backup-odroid-cleanup-20261205/copied/metadata/common/4a75c40ddd71/refs/heads/main",
+      "original_path": "/mnt/wd500/home-offload/Documents/Codex/2026-10-06/task-7/HyperCalendarBot/.git/refs/heads/main",
+      "archive_member": "common/4a75c40ddd71/refs/heads/main",
+      "kind": "file",
+      "mode": 384,
+      "size": 41,
+      "sha256": "18531200d3c7a10ba2395f89f91dd20738904319fed48653afd909b45a99a011",
+      "source_kind": "file",
+      "source_mode": 384,
+      "source_device": 66313,
+      "source_inode": 22714212,
+      "source_mtime_ns": 1796431328763759834,
+      "archive": "source-000.tar.gz"
+    },
+    {
+      "local_source": "/home/ultra/work/backup-odroid-cleanup-20261205/copied/metadata/common/4a75c40ddd71/refs/remotes/origin/HEAD",
+      "original_path": "/mnt/wd500/home-offload/Documents/Codex/2026-10-06/task-7/HyperCalendarBot/.git/refs/remotes/origin/HEAD",
+      "archive_member": "common/4a75c40ddd71/refs/remotes/origin/HEAD",
+      "kind": "file",
+      "mode": 384,
+      "size": 30,
+      "sha256": "2bb6a24aa0fc6c484100f5d51a29bbad841cd2c755f5d93faa204e5dbb4eb2b4",
+      "source_kind": "file",
+      "source_mode": 384,
+      "source_device": 66313,
+      "source_inode": 22714210,
+      "source_mtime_ns": 1796431328763560788,
+      "archive": "source-000.tar.gz"
+    }
+  ],
+  "member_count": 5,
+  "verified": true
+}

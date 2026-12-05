@@ -1,0 +1,18 @@
+{
+  "project": "hypercalendarbot",
+  "kind": "archival-snapshots-not-shipped-or-merged",
+  "sources": [
+    {
+      "source_id": "36ccc23682a1",
+      "original_path": "/mnt/wd500/home-offload/Documents/Codex/2026-10-06/task-7/call-preflight",
+      "original_branch": "ref: refs/heads/codex/offline-call-preflight",
+      "head": "988a1c0b0f8948e1084bf9ed18955d1f493823be",
+      "metadata_unavailable_at_discovery": false,
+      "files": 994,
+      "opaque_files": 0,
+      "pruned_generated_candidates": 3,
+      "manifest": "sources/36ccc23682a1/manifest.json"
+    }
+  ],
+  "required_source_refs": {}
+}

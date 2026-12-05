@@ -1,0 +1,21 @@
+{
+  "at": "2026-12-05T00:59:16.243462+00:00",
+  "project": "hypercalendarbot",
+  "source_count": 1,
+  "canonical_project": "https://github.com/alex-mextner/HyperCalendarBot",
+  "canonical_github_readback": {
+    "full_name": "alex-mextner/HyperCalendarBot",
+    "private": false,
+    "html_url": "https://github.com/alex-mextner/HyperCalendarBot",
+    "archived": false
+  },
+  "repository": "alex-mextner/archive-hypercalendarbot-worktrees",
+  "clone_url": "https://github.com/alex-mextner/archive-hypercalendarbot-worktrees.git",
+  "html_url": "https://github.com/alex-mextner/archive-hypercalendarbot-worktrees",
+  "private": true,
+  "owner_id": 111590326,
+  "created_this_run": true,
+  "existing_project_private": false,
+  "actions_enabled": false,
+  "ci_policy": "Actions disabled and read back before any source/history push; no collaborators added."
+}
