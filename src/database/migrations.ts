@@ -1209,4 +1209,23 @@ export const migrations: Migration[] = [
       db.exec('ALTER TABLE ai_usage_events ADD COLUMN credential_id TEXT');
     },
   },
+  {
+    name: '072_workflow_prompt_keyboards',
+    up(db) {
+      // Chats that may still show the reply keyboard of a rule's question: removed on the next message once the
+      // question is over. See docs/reference/migrations/072_workflow_prompt_keyboards.md.
+      db.exec(`
+        CREATE TABLE workflow_prompt_keyboards (
+          chat_id INTEGER NOT NULL,
+          user_id INTEGER NOT NULL,
+          PRIMARY KEY (chat_id, user_id)
+        )
+      `);
+      // Keyboards left open before this table existed: every chat where a rule answered may still show one.
+      db.exec(`
+        INSERT OR IGNORE INTO workflow_prompt_keyboards (chat_id, user_id)
+        SELECT DISTINCT chat_id, user_id FROM user_action_log WHERE action_type = 'intent_match'
+      `);
+    },
+  },
 ];

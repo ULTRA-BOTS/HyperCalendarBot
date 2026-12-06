@@ -19,6 +19,8 @@ function makeEmptyWorkflowStore(): WorkflowSessionStore {
     set: () => {},
     delete: () => {},
     deleteByUser: () => {},
+    markKeyboard: () => {},
+    takeKeyboard: () => false,
   };
 }
 

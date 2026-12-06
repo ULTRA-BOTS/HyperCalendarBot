@@ -26,8 +26,15 @@ export interface WorkflowSessionStore {
   get(chatId: number, userId: number): WorkflowSession | null;
   set(chatId: number, userId: number, session: WorkflowSession): void;
   delete(chatId: number, userId: number): void;
-  /** Delete all sessions for a user across all chats (e.g. when user blocks the bot). */
+  /** Delete all sessions and keyboard marks for a user across all chats (e.g. when user blocks the bot). */
   deleteByUser(userId: number): void;
+  /**
+   * Records that the chat shows this user the reply keyboard of a question. Telegram keeps a reply
+   * keyboard until a message removes it, so the mark outlives the session (expiry, restart).
+   */
+  markKeyboard(chatId: number, userId: number): void;
+  /** Clears the mark; true when there was one, i.e. the keyboard may still be on screen. */
+  takeKeyboard(chatId: number, userId: number): boolean;
 }
 
 export interface FeedbackThreadContext {

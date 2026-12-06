@@ -13,6 +13,7 @@ const TTL_MS = 5 * 60 * 1000;
 // In-memory WorkflowSessionStore for tests. Also exposes has() for assertions.
 function makeWorkflowStore(): WorkflowSessionStore & { has(chatId: number, userId: number): boolean } {
   const m = new Map<string, WorkflowSession>();
+  const keyboards = new Set<string>();
   const k = (c: number, u: number) => `${c}:${u}`;
   return {
     get(chatId, userId) {
@@ -33,6 +34,12 @@ function makeWorkflowStore(): WorkflowSessionStore & { has(chatId: number, userI
       for (const key of [...m.keys()]) {
         if (key.endsWith(`:${userId}`)) m.delete(key);
       }
+    },
+    markKeyboard(chatId, userId) {
+      keyboards.add(k(chatId, userId));
+    },
+    takeKeyboard(chatId, userId) {
+      return keyboards.delete(k(chatId, userId));
     },
     has(chatId, userId) {
       return m.has(k(chatId, userId));

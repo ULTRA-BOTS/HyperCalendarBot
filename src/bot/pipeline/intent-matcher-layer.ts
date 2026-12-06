@@ -3,6 +3,7 @@
 import type { ActionLogRepository } from '../../database/repositories/action-log.repository.ts';
 import type { IntentRepository } from '../../database/repositories/intent.repository.ts';
 import type { Intent, User } from '../../database/types.ts';
+import { describeDeliveryError } from '../../services/ai/deliver-message.ts';
 import type { ToolResult } from '../../services/ai/types.ts';
 import type { IntentExecutor, MutationEvidence } from '../../services/intent/intent-executor.ts';
 import type { IntentMatcher, MatchResult } from '../../services/intent/intent-matcher.ts';
@@ -13,6 +14,7 @@ import { type Workflow, WorkflowSchema } from '../../services/intent/workflow-sc
 import { jsonCodec } from '../../utils/json-codec.ts';
 import { cmdLogger } from '../../utils/logger.ts';
 import { escapeHtml, splitMessage } from '../../utils/telegram.ts';
+import { clearReplyKeyboard } from '../keyboards.ts';
 import type { BotCommandContext } from '../types.ts';
 import type {
   FeedbackThreadContext,
@@ -66,7 +68,13 @@ export function createIntentMatcherLayer(
     workflow: Workflow;
     ruleFingerprint: string;
   };
-  async function deliverResponse(ctx: BotCommandContext, plainText: string, removeKeyboard = false): Promise<void> {
+  /** `removeKeyboardOf` names the chat and user whose question keyboard this answer closes. */
+  async function deliverResponse(
+    ctx: BotCommandContext,
+    plainText: string,
+    removeKeyboardOf?: { chatId: number; userId: number },
+  ): Promise<void> {
+    const removeKeyboard = removeKeyboardOf !== undefined;
     // renderAnswer returns display text, not a trusted Telegram HTML document.
     const chunks = splitMessage(escapeHtml(plainText), 4000, 'HTML');
     for (const [index, chunk] of chunks.entries())
@@ -76,6 +84,20 @@ export function createIntentMatcherLayer(
           ? { reply_markup: { remove_keyboard: true, selective: true } }
           : {}),
       });
+    if (removeKeyboardOf) workflowSessions.takeKeyboard(removeKeyboardOf.chatId, removeKeyboardOf.userId);
+  }
+  /**
+   * Removes the reply keyboard a question left behind once no question waits for this user's answer:
+   * a session that expired, was refused or ended without a closing answer, also across restarts.
+   * Best effort: a still-visible keyboard never costs the turn, so a failure is logged (sanitized).
+   */
+  async function clearStaleKeyboard(ctx: BotCommandContext, chatId: number, userId: number): Promise<void> {
+    if (workflowSessions.get(chatId, userId) || !workflowSessions.takeKeyboard(chatId, userId)) return;
+    try {
+      await clearReplyKeyboard((text, params) => ctx.send(text, { ...params, disable_notification: true }));
+    } catch (err) {
+      cmdLogger.warn({ err: describeDeliveryError(err), chatId, userId }, 'Failed to remove a stale question keyboard');
+    }
   }
   async function deliverPrompt(
     ctx: BotCommandContext,
@@ -85,6 +107,8 @@ export function createIntentMatcherLayer(
   ): Promise<void> {
     const prompt = session.pendingPrompt;
     if (!prompt) return;
+    // Marked before sending: a send that fails after Telegram showed the keyboard must still clear it later.
+    if (prompt.options) workflowSessions.markKeyboard(chatId, userId);
     const chunks = splitMessage(escapeHtml(prompt.text), 4000, 'HTML');
     for (const [index, text] of chunks.entries())
       await ctx.send(text, {
@@ -213,7 +237,7 @@ export function createIntentMatcherLayer(
         language: user.language,
       });
       if (session.workflow.version === 2) {
-        await deliverResponse(ctx, text, true);
+        await deliverResponse(ctx, text, { chatId, userId });
       } else await ctx.send(text);
     }
   }
@@ -271,6 +295,11 @@ export function createIntentMatcherLayer(
     else await ctx.send(rendered.text);
     if (result.completeResponse) return { handled: true };
     return { handled: true, needsSupplement: true, supplementAutoResponse: rendered.text };
+  }
+  async function runNewTurn(turn: Turn): Promise<PipelineResult> {
+    const rule = findRunnableRule(turn.messageText);
+    if (!rule) return { handled: false };
+    return runMatchedRule(turn, rule);
   }
   async function runMatchedRule(turn: Turn, rule: MatchedRule): Promise<PipelineResult> {
     const { ctx, user, chatId, userId, groupCtx, messageText } = turn;
@@ -349,10 +378,8 @@ export function createIntentMatcherLayer(
     // Check for active workflow session (resuming from ask_user).
     // TTL is enforced inside workflowSessions.get() — a non-null result is always fresh.
     const session = workflowSessions.get(chatId, userId);
-    if (session) return resumeSession(turn, session);
-
-    const rule = findRunnableRule(messageText);
-    if (!rule) return { handled: false };
-    return runMatchedRule(turn, rule);
+    const result = session ? await resumeSession(turn, session) : await runNewTurn(turn);
+    await clearStaleKeyboard(ctx, chatId, userId);
+    return result;
   };
 }

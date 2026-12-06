@@ -148,6 +148,20 @@ export class WorkflowSessionRepository implements WorkflowSessionStore {
 
   deleteByUser(userId: number): void {
     this.db.prepare('DELETE FROM workflow_sessions WHERE user_id = ?').run(userId);
+    this.db.prepare('DELETE FROM workflow_prompt_keyboards WHERE user_id = ?').run(userId);
+  }
+
+  markKeyboard(chatId: number, userId: number): void {
+    this.db
+      .prepare('INSERT OR IGNORE INTO workflow_prompt_keyboards (chat_id, user_id) VALUES (?, ?)')
+      .run(chatId, userId);
+  }
+
+  takeKeyboard(chatId: number, userId: number): boolean {
+    const result = this.db
+      .prepare('DELETE FROM workflow_prompt_keyboards WHERE chat_id = ? AND user_id = ?')
+      .run(chatId, userId);
+    return result.changes > 0;
   }
 
   cleanup(): void {
