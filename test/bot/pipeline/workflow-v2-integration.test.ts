@@ -76,7 +76,8 @@ function setup(options: { initialWrite?: boolean; promptText?: string; terminalT
   const matcher = new IntentMatcher();
   matcher.load(db.query<Parameters<IntentMatcher['load']>[0][number], []>('SELECT * FROM intents').all());
   const store = new WorkflowSessionRepository(db);
-  const send = mock(async (_text: string, _options?: unknown) => ({ message_id: 77 }));
+  const deleteSent = mock(async () => true);
+  const send = mock(async (_text: string, _options?: unknown) => ({ message_id: 77, delete: deleteSent }));
   const ctx = { dbUser: user, chatId: user.telegram_id, id: 71, send } as unknown as BotCommandContext;
   const history = new ChatHistoryRepository(db);
   const agentCtx: AgentContext = {
@@ -93,7 +94,7 @@ function setup(options: { initialWrite?: boolean; promptText?: string; terminalT
   };
   const call = mock((name: string, input: unknown) => executeTool(agentCtx, name, input));
   const layer = createIntentMatcherLayer(matcher, intents, new IntentExecutor(), call, store);
-  return { ctx, send, call, store, users, user, layer };
+  return { ctx, send, deleteSent, call, store, users, user, layer };
 }
 test('real SQLite settings mutation follows two delivered choices without repeating previous tools', async () => {
   const { layer, ctx, send, call, store, users, user } = setup();
@@ -209,4 +210,64 @@ test('first-pass v2 response also escapes and splits before the supplement', asy
   expect(send.mock.calls.length).toBeGreaterThan(1);
   expect(send.mock.calls.map(([text]) => text).join('')).toBe(escapeHtml(payload));
   expect(call).not.toHaveBeenCalled();
+});
+
+/** Sends that only remove the reply keyboard: the throwaway "." message. */
+const keyboardRemovals = (send: { mock: { calls: [string, unknown?][] } }) =>
+  send.mock.calls.filter(([text, options]) => text === '.' && JSON.stringify(options).includes('remove_keyboard'));
+
+test('the choice keyboard of an expired question is removed on the next unrelated message', async () => {
+  const { layer, ctx, send, deleteSent, store, user } = setup();
+  await layer(ctx, 'configure duration');
+  db.query('UPDATE workflow_sessions SET created_at = ?').run(Date.now() - 10 * 60 * 1000);
+  expect(await layer(ctx, 'plans for December')).toEqual({ handled: false });
+  expect(store.get(user.telegram_id, user.telegram_id)).toBeNull();
+  expect(keyboardRemovals(send)).toHaveLength(1);
+  expect(keyboardRemovals(send)[0]?.[1]).toMatchObject({
+    reply_markup: { remove_keyboard: true },
+    disable_notification: true,
+  });
+  expect(deleteSent).toHaveBeenCalledTimes(1);
+  await layer(ctx, 'plans for January');
+  expect(keyboardRemovals(send)).toHaveLength(1);
+});
+
+test('the keyboard mark outlives a restart: a fresh store and layer still remove it', async () => {
+  const first = setup();
+  await first.layer(first.ctx, 'configure duration');
+  db.query('UPDATE workflow_sessions SET created_at = ?').run(Date.now() - 10 * 60 * 1000);
+  const store = new WorkflowSessionRepository(db);
+  const layer = createIntentMatcherLayer(
+    new IntentMatcher(),
+    new IntentRepository(db),
+    new IntentExecutor(),
+    first.call,
+    store,
+  );
+  await layer(first.ctx, 'hello');
+  expect(keyboardRemovals(first.send)).toHaveLength(1);
+});
+
+test('a completed question flow sends no extra keyboard removal later', async () => {
+  const { layer, ctx, send } = setup();
+  await layer(ctx, 'configure duration');
+  await layer(ctx, '30');
+  await layer(ctx, 'Yes');
+  await layer(ctx, 'plans for December');
+  expect(keyboardRemovals(send)).toHaveLength(0);
+});
+
+test('a question still waiting for its answer keeps its keyboard', async () => {
+  const { layer, ctx, send } = setup();
+  await layer(ctx, 'configure duration');
+  await layer(ctx, '30');
+  expect(keyboardRemovals(send)).toHaveLength(0);
+});
+
+test('a resumed run refused because the rule changed removes the keyboard', async () => {
+  const { layer, ctx, send } = setup();
+  await layer(ctx, 'configure duration');
+  db.query("UPDATE intents SET status = 'rejected'").run();
+  await layer(ctx, '30');
+  expect(keyboardRemovals(send)).toHaveLength(1);
 });

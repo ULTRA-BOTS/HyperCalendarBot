@@ -119,6 +119,7 @@ export async function tryHandleGroupTzInput(
 /** In-memory workflow sessions that expire five minutes after creation; the fallback when none are injected. */
 function createInMemoryWorkflowSessions(): WorkflowSessionStore {
   const m = new Map<string, WorkflowSession>();
+  const keyboards = new Set<string>();
   const TTL = 5 * 60 * 1000;
   return {
     get: (chatId, userId) => {
@@ -137,7 +138,14 @@ function createInMemoryWorkflowSessions(): WorkflowSessionStore {
       for (const key of [...m.keys()]) {
         if (key.endsWith(`:${userId}`)) m.delete(key);
       }
+      for (const key of [...keyboards]) {
+        if (key.endsWith(`:${userId}`)) keyboards.delete(key);
+      }
     },
+    markKeyboard: (chatId, userId) => {
+      keyboards.add(`${chatId}:${userId}`);
+    },
+    takeKeyboard: (chatId, userId) => keyboards.delete(`${chatId}:${userId}`),
   };
 }
 

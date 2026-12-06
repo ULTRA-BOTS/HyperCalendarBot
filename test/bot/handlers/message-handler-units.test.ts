@@ -233,6 +233,8 @@ describe('intent supplement integration', () => {
       set: mock(() => {}),
       delete: mock(() => {}),
       deleteByUser: mock(() => {}),
+      markKeyboard: mock(() => {}),
+      takeKeyboard: mock(() => false),
     };
 
     const deps = makeHandlerDeps({
