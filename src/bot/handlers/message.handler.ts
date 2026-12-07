@@ -12,6 +12,7 @@ import { getTimezoneDisplay } from '../../services/timezone/timezone-service.ts'
 import { cmdLogger } from '../../utils/logger.ts';
 import { pendingDurationInput, pendingGroupTzInput } from '../commands/settings.ts';
 import { createAiAgentLayer } from '../pipeline/ai-agent-layer.ts';
+import { recordFallback } from '../pipeline/fallback-log.ts';
 import { createFeedbackRouterLayer } from '../pipeline/feedback-router-layer.ts';
 import { runPipeline } from '../pipeline/pipeline.ts';
 import type { WorkflowSession, WorkflowSessionStore } from '../pipeline/types.ts';
@@ -53,6 +54,7 @@ export async function tryHandleDurationInput(
   userId: number,
   text: string,
   userRepo: UserRepository,
+  onUnparsed?: () => void,
 ): Promise<boolean> {
   const ts = pendingDurationInput.get(userId);
   if (ts === undefined) return false;
@@ -65,13 +67,14 @@ export async function tryHandleDurationInput(
   const trimmed = text.trim();
   const mins = Number.parseInt(trimmed, 10);
   const valid = Number.isInteger(mins) && mins > 0 && mins <= 1440 && trimmed === String(mins);
+  pendingDurationInput.delete(userId);
 
+  // Not a duration: the user has moved on. The message goes on to the AI agent; the caller logs the fallback.
   if (!valid) {
-    await ctx.send('Введите число минут от 1 до 1440 (например: 45)');
-    return true;
+    onUnparsed?.();
+    return false;
   }
 
-  pendingDurationInput.delete(userId);
   userRepo.update(userId, { default_event_duration_minutes: mins });
   const label = mins >= 60 && mins % 60 === 0 ? `${mins / 60}ч` : `${mins} мин`;
   await ctx.send(`✅ Длительность встреч по умолчанию: ${label}`);
@@ -179,7 +182,14 @@ async function sceneOwnsInput(user: User, deps: MessageHandlerDeps): Promise<boo
   return !isPaused;
 }
 
-/** Propose-time session: invitee typing a new time in response to an invite (private chats only). */
+/** How long a "type another time" prompt keeps waiting for the invitee's typed time. */
+export const PROPOSE_TIME_TTL_MS = 15 * 60 * 1000;
+
+/**
+ * Propose-time session: invitee typing a new time in response to an invite (private chats only).
+ * One message ends the session whatever it says. A message that is not a time is not answered here:
+ * it goes on to the AI agent like any other message, and the fallback is recorded.
+ */
 async function tryHandleProposeTimeSession(
   ctx: BotCommandContext,
   text: string,
@@ -189,8 +199,19 @@ async function tryHandleProposeTimeSession(
   const proposeSession = deps.proposeTimeSessions?.get(user.telegram_id);
   if (!proposeSession) return false;
   deps.proposeTimeSessions?.delete(user.telegram_id);
-  await handleProposeTimeInput(ctx, text, user, proposeSession, deps);
-  return true;
+  if (Date.now() - proposeSession.createdAt > PROPOSE_TIME_TTL_MS) return false;
+  if (await handleProposeTimeInput(ctx, text, user, proposeSession, deps)) return true;
+  recordFallback(deps.actionLogRepo, {
+    kind: 'input_fallback',
+    source: 'propose_time',
+    userId: user.telegram_id,
+    chatId: Number(ctx.chatId ?? user.telegram_id),
+    messageId: ctx.id,
+    text,
+    reason: 'unparsed_time',
+    detail: `invitation ${proposeSession.invitationId}`,
+  });
+  return false;
 }
 
 interface GroupAdmission {
@@ -447,7 +468,21 @@ export function createMessageHandler(deps: MessageHandlerDeps) {
 
     const messageText = groupMessagePrefix(ctx, turn.isGroup) + turn.text;
     if (await tryHandleAdminSessions(ctx, user, messageText, deps)) return;
-    if (!turn.isGroup && (await tryHandleDurationInput(ctx, user.telegram_id, turn.text, deps.userRepo))) return;
+    const durationFallback = () =>
+      recordFallback(deps.actionLogRepo, {
+        kind: 'input_fallback',
+        source: 'default_duration',
+        userId: user.telegram_id,
+        chatId: turn.chatId,
+        messageId: ctx.id,
+        text: turn.text,
+        reason: 'unparsed_duration',
+      });
+    if (
+      !turn.isGroup &&
+      (await tryHandleDurationInput(ctx, user.telegram_id, turn.text, deps.userRepo, durationFallback))
+    )
+      return;
 
     await runMessagePipeline(turn, messageText);
   };

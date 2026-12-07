@@ -424,7 +424,7 @@ describe('inviter notification on response', () => {
 describe('propose-time callbacks', () => {
   function makeHandlerWithPropose(
     invitationService: unknown,
-    proposeTimeSessions?: Map<number, { invitationId: number }>,
+    proposeTimeSessions?: Map<number, { invitationId: number; createdAt: number }>,
     invitationRepo?: { findById: ReturnType<typeof mock> },
     eventRepoArg?: { findById: ReturnType<typeof mock> },
     notifyDeps?: {
@@ -443,7 +443,7 @@ describe('propose-time callbacks', () => {
   }
 
   test('propose callback sets session and sends prompt', async () => {
-    const proposeTimeSessions = new Map<number, { invitationId: number }>();
+    const proposeTimeSessions = new Map<number, { invitationId: number; createdAt: number }>();
     const inv = { id: 5, invitee_id: 200, inviter_id: 100, event_id: 3, status: 'pending', proposed_time: null };
     const event = { id: 3, start_at: '2026-04-01T10:00:00Z' };
     const invitationRepo = { findById: mock(() => inv) };
@@ -502,6 +502,54 @@ describe('propose-time callbacks', () => {
     expect(ctx.editText).toHaveBeenCalled();
     await flushPromises();
     expect(notifyDeps.sendMessage).toHaveBeenCalled();
+  });
+
+  test('a quick +60 proposal ends the "type another time" prompt, so later messages are not read as a time', async () => {
+    const inv = { id: 5, invitee_id: 200, inviter_id: 100, event_id: 3, status: 'pending', proposed_time: null };
+    const event = { id: 3, start_at: '2026-04-01T10:00:00Z', title: 'Party' };
+    const proposeTimeSessions = new Map([[200, { invitationId: 5, createdAt: Date.now() }]]);
+    const invitationService = {
+      proposeTime: mock(() => ({ success: true, invitation: { ...inv, proposed_time: '2026-04-01T11:00:00Z' } })),
+    };
+    const ctx = {
+      data: 'inv:propose:5:+60',
+      dbUser: { telegram_id: 200, language: 'en', timezone: 'UTC' },
+      answer: mock(() => Promise.resolve()),
+      editText: mock(() => Promise.resolve()),
+    };
+
+    const handler = makeHandlerWithPropose(
+      invitationService,
+      proposeTimeSessions,
+      { findById: mock(() => inv) },
+      { findById: mock(() => event) },
+    );
+    await handler(ctx as never);
+
+    expect(invitationService.proposeTime).toHaveBeenCalledWith(5, 200, '2026-04-01T11:00:00Z');
+    expect(proposeTimeSessions.has(200)).toBe(false);
+  });
+
+  test('a quick proposal for another invitation keeps the prompt that is still open', async () => {
+    const inv = { id: 5, invitee_id: 200, inviter_id: 100, event_id: 3, status: 'pending', proposed_time: null };
+    const proposeTimeSessions = new Map([[200, { invitationId: 9, createdAt: Date.now() }]]);
+    const invitationService = { proposeTime: mock(() => ({ success: true, invitation: inv })) };
+    const ctx = {
+      data: 'inv:propose:5:+30',
+      dbUser: { telegram_id: 200, language: 'en', timezone: 'UTC' },
+      answer: mock(() => Promise.resolve()),
+      editText: mock(() => Promise.resolve()),
+    };
+
+    const handler = makeHandlerWithPropose(
+      invitationService,
+      proposeTimeSessions,
+      { findById: mock(() => inv) },
+      { findById: mock(() => ({ id: 3, start_at: '2026-04-01T10:00:00Z' })) },
+    );
+    await handler(ctx as never);
+
+    expect(proposeTimeSessions.get(200)?.invitationId).toBe(9);
   });
 
   test('reschedule callback accepts the proposal, moving the event with its duration, and notifies the invitee', async () => {

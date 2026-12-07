@@ -99,6 +99,7 @@ import { isGroup } from './group-context.ts';
 import { continueWithAgent } from './handlers/agent-continuation.ts';
 import { createCallbackHandler } from './handlers/callback.handler.ts';
 import { createChatMemberHandler } from './handlers/chat-member.handler.ts';
+import type { ProposeTimeSession } from './handlers/message/types.ts';
 import { buildAgentContextFactory, createMessageHandler, type MessageHandlerDeps } from './handlers/message.handler.ts';
 import {
   buildPickerResultMessage,
@@ -249,7 +250,7 @@ export function createBot(token: string, db: DatabaseService, aiConfig: AgentCon
     number,
     { threadId: number; userId: number; chatId?: number; topicThreadId?: number }
   >();
-  const proposeTimeSessions = new Map<number, { invitationId: number }>();
+  const proposeTimeSessions = new Map<number, ProposeTimeSession>();
 
   // A build whose source catalogue differs from the active revision only records a draft for the
   // administrator; the active catalogue keeps running and nothing is activated here.

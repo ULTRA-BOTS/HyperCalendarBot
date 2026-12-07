@@ -755,7 +755,15 @@ export interface UserMemoryEntry {
 
 // --- User Action Log ---
 
-export type ActionType = 'command' | 'ai_tool' | 'callback' | 'intent_match' | 'scene';
+export type ActionType =
+  | 'command'
+  | 'ai_tool'
+  | 'callback'
+  | 'intent_match'
+  | 'scene'
+  // A fast path handed the message to the AI agent; see src/bot/pipeline/fallback-log.ts.
+  | 'input_fallback'
+  | 'intent_fallback';
 
 export interface UserActionLog {
   id: number;

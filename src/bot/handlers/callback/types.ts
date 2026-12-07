@@ -33,6 +33,7 @@ import type { ParseMode } from '../../../utils/telegram.ts';
 import type { DisconnectDeps } from '../../commands/disconnect-google.ts';
 import type { BotCallbackContext } from '../../types.ts';
 import type { AgentContinuationDeps } from '../agent-continuation.ts';
+import type { ProposeTimeSession } from '../message/types.ts';
 
 type HandlerFn = (
   ctx: BotCallbackContext,
@@ -97,7 +98,7 @@ export interface CallbackHandlerOpts {
   proposalDeps?: ProposalDeps;
   snoozeDeps?: SnoozeDeps;
   forceInviteDeps?: ForceInviteDeps;
-  proposeTimeSessions?: Map<number, { invitationId: number }>;
+  proposeTimeSessions?: Map<number, ProposeTimeSession>;
   invitationRepo?: InvitationRepository;
   voiceDeps?: {
     sileroTts?: { synthesize: (text: string) => Promise<Buffer> };

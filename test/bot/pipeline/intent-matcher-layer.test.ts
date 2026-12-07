@@ -645,3 +645,73 @@ describe('needsSupplement', () => {
     expect('needsSupplement' in result).toBe(false);
   });
 });
+
+describe('intent fallbacks are recorded for later rule improvement', () => {
+  const intent: Partial<Intent> = {
+    id: 7,
+    canonical_name: 'day_plans',
+    workflow: JSON.stringify({ tools: [{ name: 'get_events', input: {} }], format: 'text' }),
+    format: 'text',
+  };
+
+  function layerWithLog(result: ExecutorResult & { errorCode?: string }, repo = makeIntentRepo(intent)) {
+    const insert = mock((_row: Record<string, unknown>) => ({}));
+    const layer = createIntentMatcherLayer(
+      makeMatcher({ intentId: 7, captures: {} }) as unknown as Parameters<typeof createIntentMatcherLayer>[0],
+      repo as unknown as Parameters<typeof createIntentMatcherLayer>[1],
+      makeExecutor(result) as unknown as Parameters<typeof createIntentMatcherLayer>[2],
+      makeToolExecutor(),
+      makeWorkflowStore(),
+      undefined,
+      undefined,
+      undefined,
+      { insert } as unknown as Parameters<typeof createIntentMatcherLayer>[8],
+    );
+    const fallbackRows = () =>
+      insert.mock.calls.map(([row]) => row).filter((row) => row.action_type === 'intent_fallback');
+    return { layer, fallbackRows };
+  }
+
+  test('an abstaining rule hands the message to the AI agent and stores why', async () => {
+    const { layer, fallbackRows } = layerWithLog({ success: false, errorCode: 'ABSTAIN', mutationEvidence: 'none' });
+
+    const result = await layer(makeCtx(), 'Планы на 8 декабря');
+
+    expect(result.handled).toBe(false);
+    expect(fallbackRows()).toEqual([
+      expect.objectContaining({
+        action_name: 'day_plans',
+        result_summary: 'ABSTAIN',
+        input_summary: 'Планы на 8 декабря',
+        success: false,
+      }),
+    ]);
+  });
+
+  test('a failed run is stored with its error', async () => {
+    const { layer, fallbackRows } = layerWithLog({ success: false, response: 'read failed', mutationEvidence: 'none' });
+
+    const result = await layer(makeCtx(), 'Планы на завтра');
+
+    expect(result.handled).toBe(false);
+    expect(fallbackRows()).toHaveLength(1);
+    expect(String(fallbackRows()[0]!.metadata)).toContain('read failed');
+  });
+
+  test('a matched rule that is no longer runnable is stored', async () => {
+    const { layer, fallbackRows } = layerWithLog({ success: true, response: 'x' }, makeIntentRepo(intent, null));
+
+    const result = await layer(makeCtx(), 'Планы на завтра');
+
+    expect(result.handled).toBe(false);
+    expect(fallbackRows()).toEqual([expect.objectContaining({ result_summary: 'not_runnable' })]);
+  });
+
+  test('a successful run stores no fallback', async () => {
+    const { layer, fallbackRows } = layerWithLog({ success: true, response: 'done', completeResponse: true });
+
+    await layer(makeCtx(), 'Планы на завтра');
+
+    expect(fallbackRows()).toEqual([]);
+  });
+});

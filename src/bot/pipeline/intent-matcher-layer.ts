@@ -14,6 +14,7 @@ import { jsonCodec } from '../../utils/json-codec.ts';
 import { cmdLogger } from '../../utils/logger.ts';
 import { escapeHtml, splitMessage } from '../../utils/telegram.ts';
 import type { BotCommandContext } from '../types.ts';
+import { recordFallback } from './fallback-log.ts';
 import type {
   FeedbackThreadContext,
   GroupContext,
@@ -217,22 +218,40 @@ export function createIntentMatcherLayer(
       } else await ctx.send(text);
     }
   }
+  /** Stores that a matched intent handed the message to the AI agent, so the rule can be improved later. */
+  function recordIntentFallback(turn: Turn, source: string, reason: string, detail?: string): void {
+    recordFallback(actionLogRepo, {
+      kind: 'intent_fallback',
+      source,
+      userId: turn.userId,
+      chatId: turn.chatId,
+      messageId: turn.ctx.id,
+      text: turn.messageText,
+      reason,
+      detail,
+    });
+  }
   /** Matches the message to a runnable stored rule; undefined when it should go on to the AI agent. */
-  function findRunnableRule(messageText: string): MatchedRule | undefined {
-    const match = matcher.match(messageText);
+  function findRunnableRule(turn: Turn): MatchedRule | undefined {
+    const match = matcher.match(turn.messageText);
     if (!match) return undefined;
 
     const intent = intentRepo.getById(match.intentId);
-    if (!intent) return undefined;
+    if (!intent) {
+      recordIntentFallback(turn, `intent#${match.intentId}`, 'intent_missing');
+      return undefined;
+    }
 
     const workflowResult = WorkflowCodec.safeParse(intent.workflow);
     if (!workflowResult.success) {
       cmdLogger.error({ intentId: match.intentId }, 'Intent has invalid workflow JSON, skipping');
+      recordIntentFallback(turn, intent.canonical_name, 'invalid_workflow', `intent ${match.intentId}`);
       return undefined;
     }
     const ruleFingerprint = intentRepo.runnableFingerprint(intent);
     if (ruleFingerprint === null) {
       cmdLogger.warn({ intentId: match.intentId }, 'Matched intent rule is no longer runnable, skipping');
+      recordIntentFallback(turn, intent.canonical_name, 'not_runnable', `intent ${match.intentId}`);
       return undefined;
     }
     return { match, intent, workflow: workflowResult.data, ruleFingerprint };
@@ -243,6 +262,12 @@ export function createIntentMatcherLayer(
     cmdLogger.warn(
       { intentId: rule.match.intentId, userId, error: result.response },
       'Intent workflow step failed, falling through to AI agent',
+    );
+    recordIntentFallback(
+      turn,
+      rule.intent.canonical_name,
+      result.errorCode ?? 'failed',
+      `intent ${rule.match.intentId}: ${result.response ?? 'no response'}`,
     );
     if (notifyAdmin) {
       notifyAdmin(
@@ -320,8 +345,13 @@ export function createIntentMatcherLayer(
 
     // A rule that read the command but could not read its slots safely (or abstained) is not a failure: no admin
     // alert carrying the user's text, the AI agent answers.
-    if ((result.errorCode === 'ABSTAIN' || result.errorCode === 'INVALID_INPUT') && result.mutationEvidence === 'none')
+    if (
+      (result.errorCode === 'ABSTAIN' || result.errorCode === 'INVALID_INPUT') &&
+      result.mutationEvidence === 'none'
+    ) {
+      recordIntentFallback(turn, intent.canonical_name, result.errorCode, `intent ${match.intentId}`);
       return { handled: false };
+    }
 
     if (!result.success) return handleFailedRun(turn, rule, result);
 
@@ -351,7 +381,7 @@ export function createIntentMatcherLayer(
     const session = workflowSessions.get(chatId, userId);
     if (session) return resumeSession(turn, session);
 
-    const rule = findRunnableRule(messageText);
+    const rule = findRunnableRule(turn);
     if (!rule) return { handled: false };
     return runMatchedRule(turn, rule);
   };
