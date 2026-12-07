@@ -80,6 +80,11 @@ async function proposeQuickly(
     await ctx.answer({ text: failureText(call, propResult) });
     return;
   }
+  // The quick button answers the "type another time" prompt: stop waiting for a typed time, or the next
+  // unrelated message would be read as one (2026-12-07).
+  if (opts.proposeTimeSessions?.get(user.telegram_id)?.invitationId === invId) {
+    opts.proposeTimeSessions.delete(user.telegram_id);
+  }
   const formatted = formatProposedTime(proposedTime, user.timezone, lang);
   const proposalSent = t(lang).invite_propose_sent(formatted);
   await ctx.answer();
@@ -92,7 +97,7 @@ async function proposeQuickly(
 
 async function askForProposedTime(call: InvitationActionCall): Promise<void> {
   const { ctx, user, lang, invId, opts } = call;
-  opts.proposeTimeSessions?.set(user.telegram_id, { invitationId: invId });
+  opts.proposeTimeSessions?.set(user.telegram_id, { invitationId: invId, createdAt: Date.now() });
   await ctx.answer();
   const msgs = t(lang);
   const quickKeyboard = new InlineKeyboard()

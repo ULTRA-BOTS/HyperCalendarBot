@@ -42,9 +42,8 @@ test('does not intercept when no pending state', async () => {
   expect(handled).toBe(false);
 });
 
-test('intercepts invalid text when pending, shows error, keeps pending', async () => {
+test('a reply that is not a duration is not answered here: it goes on to the AI agent and is reported', async () => {
   const userRepo = makeUserRepo({});
-
   const sent: string[] = [];
   const ctx = {
     send: async (text: string) => {
@@ -52,16 +51,23 @@ test('intercepts invalid text when pending, shows error, keeps pending', async (
     },
   };
 
-  for (const bad of ['hello', '-5', '1.5', '99999', '4 5', '0']) {
-    sent.length = 0;
+  for (const bad of ['hello', '-5', '1.5', '99999', '4 5', '0', 'планы на завтра']) {
     pendingDurationInput.set(300, Date.now());
-    const handled = await tryHandleDurationInput(ctx as never, 300, bad, userRepo as never);
-    expect(handled).toBe(true); // intercepted
-    expect(sent[0]).toContain('1 до 1440'); // error shown
-    expect(pendingDurationInput.has(300)).toBe(true); // still waiting
+    let reported = 0;
+    const handled = await tryHandleDurationInput(
+      ctx as unknown as Parameters<typeof tryHandleDurationInput>[0],
+      300,
+      bad,
+      userRepo as unknown as Parameters<typeof tryHandleDurationInput>[3],
+      () => {
+        reported++;
+      },
+    );
+    expect(handled).toBe(false);
+    expect(reported).toBe(1);
+    expect(pendingDurationInput.has(300)).toBe(false);
   }
-
-  pendingDurationInput.delete(300);
+  expect(sent).toEqual([]);
 });
 
 test('confirmation message for 90 min shows "90 мин", not "1.5ч"', async () => {

@@ -80,7 +80,7 @@ describe('time proposal on an invitation the invitee already answered', () => {
     ANSWERS,
   )('after %s, a typed time from a leftover session is refused the same way', async (answer, status) => {
     const { userRepo, eventRepo, invitationRepo, invitationService, invitation } = setupAnsweredInvitation(answer);
-    const proposeTimeSessions = new Map<number, { invitationId: number }>([[INVITEE, { invitationId: invitation.id }]]);
+    const proposeTimeSessions = new Map([[INVITEE, { invitationId: invitation.id, createdAt: Date.now() }]]);
     const notifyInviterProposal = mock(() => Promise.resolve());
     const editMessage = mock(() => Promise.resolve());
     // The AI, history and reminder collaborators are never reached on this path; one cast keeps them inert.

@@ -5,6 +5,7 @@ import { createMessageHandler, type MessageHandlerDeps } from '../../../src/bot/
 import type { BotCommandContext } from '../../../src/bot/types.ts';
 import { t } from '../../../src/config/constants.ts';
 import { migrations } from '../../../src/database/migrations.ts';
+import { ActionLogRepository } from '../../../src/database/repositories/action-log.repository.ts';
 import { EventRepository } from '../../../src/database/repositories/event.repository.ts';
 import { InvitationRepository } from '../../../src/database/repositories/invitation.repository.ts';
 import { SharingSettingsRepository } from '../../../src/database/repositories/sharing-settings.repository.ts';
@@ -49,8 +50,8 @@ function makePrivateMessage(text: string, userId: number) {
 
 describe('message handler: propose time session', () => {
   test('handles text input when proposeTimeSession exists', async () => {
-    const proposeTimeSessions = new Map<number, { invitationId: number }>();
-    proposeTimeSessions.set(200, { invitationId: 5 });
+    const proposeTimeSessions = new Map<number, { invitationId: number; createdAt: number }>();
+    proposeTimeSessions.set(200, { invitationId: 5, createdAt: Date.now() });
 
     const inv = {
       id: 5,
@@ -94,8 +95,8 @@ describe('message handler: propose time session', () => {
   });
 
   test('notifies inviter after successful text time input', async () => {
-    const proposeTimeSessions = new Map<number, { invitationId: number }>();
-    proposeTimeSessions.set(200, { invitationId: 5 });
+    const proposeTimeSessions = new Map<number, { invitationId: number; createdAt: number }>();
+    proposeTimeSessions.set(200, { invitationId: 5, createdAt: Date.now() });
 
     const inv = {
       id: 5,
@@ -134,31 +135,62 @@ describe('message handler: propose time session', () => {
     expect(notifyInviterProposal).toHaveBeenCalledWith(5, expect.any(Object), expect.any(String), 'Party');
   });
 
-  test('re-asks on invalid time input', async () => {
-    const proposeTimeSessions = new Map<number, { invitationId: number }>();
-    proposeTimeSessions.set(200, { invitationId: 5 });
+  test('a message that is not a time goes to the AI agent unnoticed, ends the prompt and is recorded (2026-12-07)', async () => {
+    const db = new Database(':memory:');
+    db.exec('PRAGMA foreign_keys = ON');
+    runMigrations(db, migrations);
+    new UserRepository(db).create({ telegram_id: 200, timezone: 'UTC', language: 'ru' });
+    const actionLogRepo = new ActionLogRepository(db);
+    const proposeTimeSessions = new Map([[200, { invitationId: 5, createdAt: Date.now() }]]);
+    const invitationService = { proposeTime: mock(() => ({ success: true })) };
+    const run = mock(() => Promise.resolve({ responseText: 'ok' }));
 
-    const ctx = makeCtx('not a time at all');
-    const handler = createMessageHandler({
-      agent: { run: mock(() => Promise.resolve({ responseText: '' })) } as never,
-      eventService: { getEventsInRange: mock(() => []) } as never,
-      holidayService: {} as never,
-      chatHistory: { save: mock(() => {}), getLast: mock(() => []) } as never,
-      userRepo: {} as never,
-      eventReminderRepo: {} as never,
-      sceneStorage: { get: mock(() => Promise.resolve(null)), delete: mock(() => {}) },
+    const handler = makeProposeTimeHandler({
+      agent: { run } as unknown as MessageHandlerDeps['agent'],
+      userRepo: {} as unknown as MessageHandlerDeps['userRepo'],
       proposeTimeSessions,
-      conversationLogger: null as never,
+      invitationService: invitationService as unknown as MessageHandlerDeps['invitationService'],
+      actionLogRepo,
     });
+    const { ctx, send } = makePrivateMessage('Планы на завтра', 200);
+    await handler(ctx);
 
-    await handler(ctx as never);
-    expect(ctx.send).toHaveBeenCalled(); // error message sent
-    expect(proposeTimeSessions.has(200)).toBe(true); // session kept for retry
+    expect(invitationService.proposeTime).not.toHaveBeenCalled();
+    expect(send.mock.calls.map(([text]) => text)).not.toContain('Не могу распознать время. Попробуй ещё раз:');
+    expect(run).toHaveBeenCalled();
+    expect(proposeTimeSessions.has(200)).toBe(false);
+    const rows = actionLogRepo.query({ user_id: 200, action_type: 'input_fallback' });
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({
+      action_name: 'propose_time',
+      result_summary: 'unparsed_time',
+      input_summary: 'Планы на завтра',
+      success: 0,
+    });
+  });
+
+  test('an expired prompt does not read the message as a time', async () => {
+    const proposeTimeSessions = new Map([[200, { invitationId: 5, createdAt: Date.now() - 16 * 60 * 1000 }]]);
+    const invitationService = { proposeTime: mock(() => ({ success: true })) };
+    const run = mock(() => Promise.resolve({ responseText: 'ok' }));
+
+    const handler = makeProposeTimeHandler({
+      agent: { run } as unknown as MessageHandlerDeps['agent'],
+      userRepo: {} as unknown as MessageHandlerDeps['userRepo'],
+      proposeTimeSessions,
+      invitationService: invitationService as unknown as MessageHandlerDeps['invitationService'],
+    });
+    const { ctx } = makePrivateMessage('tomorrow 15:00', 200);
+    await handler(ctx);
+
+    expect(invitationService.proposeTime).not.toHaveBeenCalled();
+    expect(run).toHaveBeenCalled();
+    expect(proposeTimeSessions.has(200)).toBe(false);
   });
 
   test('ignores propose-time session in group chats', async () => {
-    const proposeTimeSessions = new Map<number, { invitationId: number }>();
-    proposeTimeSessions.set(200, { invitationId: 5 });
+    const proposeTimeSessions = new Map<number, { invitationId: number; createdAt: number }>();
+    proposeTimeSessions.set(200, { invitationId: 5, createdAt: Date.now() });
     const invitationService = { proposeTime: mock(() => ({ success: true })) };
 
     const handler = createMessageHandler({
@@ -205,8 +237,8 @@ describe('message handler: propose time session', () => {
     });
     const invitation = invitationService.sendInvitation(event.id, 100, 200).invitation!;
     invitationService.cancelInvitation(invitation.id, 100);
-    const proposeTimeSessions = new Map<number, { invitationId: number }>();
-    proposeTimeSessions.set(200, { invitationId: invitation.id });
+    const proposeTimeSessions = new Map<number, { invitationId: number; createdAt: number }>();
+    proposeTimeSessions.set(200, { invitationId: invitation.id, createdAt: Date.now() });
     const notifyInviterProposal = mock(() => Promise.resolve());
 
     const handler = makeProposeTimeHandler({

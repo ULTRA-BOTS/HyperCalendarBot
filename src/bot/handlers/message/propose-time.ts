@@ -7,7 +7,7 @@ import { parseSimpleDate } from '../../../utils/date.ts';
 import { formatProposedTime } from '../../../utils/invite-time-format.ts';
 import { cmdLogger } from '../../../utils/logger.ts';
 import type { BotCommandContext } from '../../types.ts';
-import type { MessageHandlerDeps } from './types.ts';
+import type { MessageHandlerDeps, ProposeTimeSession } from './types.ts';
 
 /** Replace the invitation card with the "proposal sent" text; a failed edit is logged, never thrown. */
 function updateInvitationCard(
@@ -21,31 +21,28 @@ function updateInvitationCard(
   });
 }
 
+/** Records a typed time as the invitee's proposal; false when the text is not a time (nothing was sent). */
 export async function handleProposeTimeInput(
   ctx: BotCommandContext,
   text: string,
   user: User,
-  session: { invitationId: number },
+  session: ProposeTimeSession,
   deps: MessageHandlerDeps,
-): Promise<void> {
+): Promise<boolean> {
   const lang = user.language as 'en' | 'ru';
   const chatId = ctx.chatId;
-  if (!chatId) return;
+  if (!chatId) return true;
 
   const parsed = parseSimpleDate(text, user.timezone);
-
-  if (!parsed) {
-    deps.proposeTimeSessions?.set(user.telegram_id, session);
-    await ctx.send(lang === 'ru' ? 'Не могу распознать время. Попробуй ещё раз:' : 'Could not parse time. Try again:');
-    return;
-  }
+  // Not a time: the user has moved on. The caller hands the message to the AI agent and logs the fallback.
+  if (!parsed) return false;
 
   const proposedTime = parsed.toISOString().replace(/\.\d{3}Z$/, 'Z');
   const result = deps.invitationService?.proposeTime(session.invitationId, user.telegram_id, proposedTime);
 
   if (!result?.success) {
     await ctx.send(result?.reason ? t(lang)[result.reason] : (result?.error ?? (lang === 'ru' ? 'Ошибка' : 'Error')));
-    return;
+    return true;
   }
 
   const formattedTime = formatProposedTime(proposedTime, user.timezone, lang);
@@ -61,4 +58,5 @@ export async function handleProposeTimeInput(
       cmdLogger.error({ err: e }, 'Failed to notify inviter of time proposal');
     });
   }
+  return true;
 }

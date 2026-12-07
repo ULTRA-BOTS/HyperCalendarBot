@@ -139,7 +139,7 @@ export interface MessageHandlerDeps {
   sendMessageToChat?: AgentContext['sendMessageToChat'];
   // Admin intent edit sessions
   adminEditSessions?: Map<number, AdminEditSession>;
-  proposeTimeSessions?: Map<number, { invitationId: number }>;
+  proposeTimeSessions?: Map<number, ProposeTimeSession>;
   editMessage?: (chatId: number, messageId: number, text: string) => Promise<void>;
   notifyInviterProposal?: (
     invitationId: number,
@@ -167,4 +167,10 @@ export interface MessageHandlerDeps {
   weatherService?: import('../../../services/weather/weather-service.ts').WeatherService;
   aiRetryQueue?: import('../../../services/scheduled/types.ts').QueueAdapter;
   aiRetryJobStore?: import('../../../services/scheduled/types.ts').RetryJobStore;
+}
+
+/** An invitee asked to type another time for an invitation; expires PROPOSE_TIME_TTL_MS after createdAt. */
+export interface ProposeTimeSession {
+  invitationId: number;
+  createdAt: number;
 }
