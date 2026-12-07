@@ -3,7 +3,7 @@ import { createIntentMatcherLayer } from '../../../src/bot/pipeline/intent-match
 import type { WorkflowSession, WorkflowSessionStore } from '../../../src/bot/pipeline/types.ts';
 import type { BotCommandContext } from '../../../src/bot/types.ts';
 import { t } from '../../../src/config/constants.ts';
-import type { Intent, User } from '../../../src/database/types.ts';
+import type { CreateUserActionLogData, Intent, User } from '../../../src/database/types.ts';
 import type { ToolResult } from '../../../src/services/ai/types.ts';
 import type { ToolAnswer } from '../../../src/services/intent/answer-renderers.ts';
 import type { Workflow } from '../../../src/services/intent/workflow-schema.ts';
@@ -655,7 +655,7 @@ describe('intent fallbacks are recorded for later rule improvement', () => {
   };
 
   function layerWithLog(result: ExecutorResult & { errorCode?: string }, repo = makeIntentRepo(intent)) {
-    const insert = mock((_row: Record<string, unknown>) => ({}));
+    const insert = mock((_row: CreateUserActionLogData) => ({}));
     const layer = createIntentMatcherLayer(
       makeMatcher({ intentId: 7, captures: {} }) as unknown as Parameters<typeof createIntentMatcherLayer>[0],
       repo as unknown as Parameters<typeof createIntentMatcherLayer>[1],

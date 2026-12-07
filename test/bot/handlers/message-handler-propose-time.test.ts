@@ -146,10 +146,10 @@ describe('message handler: propose time session', () => {
     const run = mock(() => Promise.resolve({ responseText: 'ok' }));
 
     const handler = makeProposeTimeHandler({
-      agent: { run } as never,
-      userRepo: {} as never,
+      agent: { run } as unknown as MessageHandlerDeps['agent'],
+      userRepo: {} as unknown as MessageHandlerDeps['userRepo'],
       proposeTimeSessions,
-      invitationService: invitationService as never,
+      invitationService: invitationService as unknown as MessageHandlerDeps['invitationService'],
       actionLogRepo,
     });
     const { ctx, send } = makePrivateMessage('Планы на завтра', 200);
@@ -175,10 +175,10 @@ describe('message handler: propose time session', () => {
     const run = mock(() => Promise.resolve({ responseText: 'ok' }));
 
     const handler = makeProposeTimeHandler({
-      agent: { run } as never,
-      userRepo: {} as never,
+      agent: { run } as unknown as MessageHandlerDeps['agent'],
+      userRepo: {} as unknown as MessageHandlerDeps['userRepo'],
       proposeTimeSessions,
-      invitationService: invitationService as never,
+      invitationService: invitationService as unknown as MessageHandlerDeps['invitationService'],
     });
     const { ctx } = makePrivateMessage('tomorrow 15:00', 200);
     await handler(ctx);

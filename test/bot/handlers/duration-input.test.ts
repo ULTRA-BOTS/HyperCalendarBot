@@ -54,9 +54,15 @@ test('a reply that is not a duration is not answered here: it goes on to the AI 
   for (const bad of ['hello', '-5', '1.5', '99999', '4 5', '0', 'планы на завтра']) {
     pendingDurationInput.set(300, Date.now());
     let reported = 0;
-    const handled = await tryHandleDurationInput(ctx as never, 300, bad, userRepo as never, () => {
-      reported++;
-    });
+    const handled = await tryHandleDurationInput(
+      ctx as unknown as Parameters<typeof tryHandleDurationInput>[0],
+      300,
+      bad,
+      userRepo as unknown as Parameters<typeof tryHandleDurationInput>[3],
+      () => {
+        reported++;
+      },
+    );
     expect(handled).toBe(false);
     expect(reported).toBe(1);
     expect(pendingDurationInput.has(300)).toBe(false);

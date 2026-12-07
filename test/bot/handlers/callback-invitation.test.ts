@@ -524,7 +524,7 @@ describe('propose-time callbacks', () => {
       { findById: mock(() => inv) },
       { findById: mock(() => event) },
     );
-    await handler(ctx as never);
+    await handler(ctx as unknown as Parameters<typeof handler>[0]);
 
     expect(invitationService.proposeTime).toHaveBeenCalledWith(5, 200, '2026-04-01T11:00:00Z');
     expect(proposeTimeSessions.has(200)).toBe(false);
@@ -547,7 +547,7 @@ describe('propose-time callbacks', () => {
       { findById: mock(() => inv) },
       { findById: mock(() => ({ id: 3, start_at: '2026-04-01T10:00:00Z' })) },
     );
-    await handler(ctx as never);
+    await handler(ctx as unknown as Parameters<typeof handler>[0]);
 
     expect(proposeTimeSessions.get(200)?.invitationId).toBe(9);
   });
