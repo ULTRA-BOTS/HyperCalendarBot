@@ -9,7 +9,8 @@ on:
 
 env:
   REGISTRY: ghcr.io
-  IMAGE_NAME: ${{ github.repository_owner }}/hypercalendarbot-ci
+  # Docker refuses upper-case names; the owner is ULTRA-BOTS since the 2026-12 repository move.
+  IMAGE_NAME: ultra-bots/hypercalendarbot-ci
 
 jobs:
   build:

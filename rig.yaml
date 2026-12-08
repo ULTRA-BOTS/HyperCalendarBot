@@ -14,7 +14,7 @@ version: 1
 
 task:
   backend: github-issues
-  repo: alex-mextner/HyperCalendarBot
+  repo: ULTRA-BOTS/HyperCalendarBot
 ci:
   enabled: true
   target: .github/workflows
