@@ -72,7 +72,7 @@ describe('the build step that records the release artifact', () => {
     (candidate) => candidate.name === 'Record the release artifact on the commit',
   );
   const env = {
-    GITHUB_REPOSITORY: 'alex-mextner/HyperCalendarBot',
+    GITHUB_REPOSITORY: 'ULTRA-BOTS/HyperCalendarBot',
     GITHUB_SHA: 'a'.repeat(40),
     GITHUB_SERVER_URL: 'https://github.com',
     GITHUB_RUN_ID: '123456',
@@ -116,7 +116,7 @@ describe('the build step that records the release artifact', () => {
       'api',
       '--method',
       'POST',
-      `repos/alex-mextner/HyperCalendarBot/statuses/${'a'.repeat(40)}`,
+      `repos/ULTRA-BOTS/HyperCalendarBot/statuses/${'a'.repeat(40)}`,
       '-f',
       'state=success',
       '-f',
@@ -124,7 +124,7 @@ describe('the build step that records the release artifact', () => {
       '-f',
       `description=artifact 4242 sha256:${'b'.repeat(64)}`,
       '-f',
-      'target_url=https://github.com/alex-mextner/HyperCalendarBot/actions/runs/123456',
+      'target_url=https://github.com/ULTRA-BOTS/HyperCalendarBot/actions/runs/123456',
       '--silent',
     ]);
   });

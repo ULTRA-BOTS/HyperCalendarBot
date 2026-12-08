@@ -9,7 +9,7 @@ import { z } from 'zod';
 
 const ROOT = resolve(import.meta.dir, '../..');
 const WORKFLOWS = resolve(ROOT, '.github/workflows');
-const REPO = 'alex-mextner/HyperCalendarBot';
+const REPO = 'ULTRA-BOTS/HyperCalendarBot';
 const SHA = 'a'.repeat(40);
 // Includes the interpreter: the workflow runs the installed driver as `python3 <path>`.
 const INSTALLED_DRIVER_CMD = 'python3 /usr/local/lib/hypercal-stage/stage-qa-driver.py';
