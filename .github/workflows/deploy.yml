@@ -17,7 +17,8 @@ env:
   REGISTRY: ghcr.io
   # Docker refuses upper-case names, and the owner is ULTRA-BOTS since the 2026-12 repository move: the
   # registry name is spelled out. The host loads the release under its own fixed local name, HOST_IMAGE
-  # (scripts/odroid-activate-release.sh), which predates the move and is what compose and rollback tags use.
+  # (the IMAGE constant of the host activation wrapper), which predates the move and is what compose and
+  # rollback tags use.
   IMAGE_NAME: ultra-bots/hypercalendarbot
   HOST_IMAGE: ghcr.io/alex-mextner/hypercalendarbot
 
