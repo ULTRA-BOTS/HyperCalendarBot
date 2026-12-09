@@ -2,7 +2,7 @@
 # rejects `runs-on: [self-hosted, <label>]` as an unknown label (it only knows GitHub-hosted ones).
 #
 # Both labels were read from the runners registered on the repository
-# (`gh api repos/alex-mextner/HyperCalendarBot/actions/runners`); add a label here only when a
+# (`gh api repos/ULTRA-BOTS/HyperCalendarBot/actions/runners`); add a label here only when a
 # registered runner actually carries it:
 #   bananapi-hcb  label of the runner named `bananapi-hcb` (Linux ARM64), the home Banana Pi BPI-M4 — deploy.yml
 #   stage-qa      label of the runner named `bananapi-hcb-qa` (Linux ARM64), the Banana's Stage QA runner — stage-qa.yml

@@ -15,7 +15,12 @@ permissions:
 
 env:
   REGISTRY: ghcr.io
-  IMAGE_NAME: ${{ github.repository_owner }}/hypercalendarbot
+  # Docker refuses upper-case names, and the owner is ULTRA-BOTS since the 2026-12 repository move: the
+  # registry name is spelled out. The host loads the release under its own fixed local name, HOST_IMAGE
+  # (the IMAGE constant of the host activation wrapper), which predates the move and is what compose and
+  # rollback tags use.
+  IMAGE_NAME: ultra-bots/hypercalendarbot
+  HOST_IMAGE: ghcr.io/alex-mextner/hypercalendarbot
 
 jobs:
   test:
@@ -111,10 +116,12 @@ jobs:
       - name: Prepare exact release artifact
         env:
           RELEASE_SHA: ${{ github.sha }}
-          RELEASE_IMAGE: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
+          REGISTRY_IMAGE: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
+          RELEASE_IMAGE: ${{ env.HOST_IMAGE }}
         run: |
           set -euo pipefail
-          docker pull --platform linux/arm64 "$RELEASE_IMAGE:$RELEASE_SHA"
+          docker pull --platform linux/arm64 "$REGISTRY_IMAGE:$RELEASE_SHA"
+          docker tag "$REGISTRY_IMAGE:$RELEASE_SHA" "$RELEASE_IMAGE:$RELEASE_SHA"
           mkdir -p release/scripts
           docker save "$RELEASE_IMAGE:$RELEASE_SHA" | gzip -1 > release/image.tar.gz
           cp docker-compose.yml Caddyfile release/

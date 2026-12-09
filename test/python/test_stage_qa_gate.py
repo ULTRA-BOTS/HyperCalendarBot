@@ -16,7 +16,7 @@ ROOT = Path(__file__).resolve().parents[2]
 GATE = ROOT / "scripts" / "stage-qa-gate.py"
 PR_SHIP = ROOT / ".claude" / "scripts" / "pr-ship.sh"
 
-REPO = "alex-mextner/HyperCalendarBot"
+REPO = "ULTRA-BOTS/HyperCalendarBot"
 HEAD = "a" * 40
 OLD = "b" * 40
 MAIN = "c" * 40

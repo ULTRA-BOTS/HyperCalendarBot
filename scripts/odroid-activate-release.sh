@@ -24,7 +24,7 @@ umask 077
 
 # Fixed on purpose: no environment overrides (sudo resets the environment anyway).
 readonly API=https://api.github.com
-readonly REPO=alex-mextner/HyperCalendarBot
+readonly REPO=ULTRA-BOTS/HyperCalendarBot
 readonly WORKFLOW_PATH=.github/workflows/deploy.yml
 readonly DEPLOY_PATH=/opt/hypercal
 readonly IMAGE=ghcr.io/alex-mextner/hypercalendarbot

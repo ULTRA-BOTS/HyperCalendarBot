@@ -30,7 +30,7 @@ umask 077
 
 # Fixed on purpose: no environment overrides (sudo resets the environment anyway).
 readonly API=https://api.github.com
-readonly REPO=alex-mextner/HyperCalendarBot
+readonly REPO=ULTRA-BOTS/HyperCalendarBot
 readonly DEPLOY_PATH=/opt/hypercal
 readonly LIB=/usr/local/lib/hypercal-stage
 readonly STAGE_LOCK_FILE=/run/lock/hypercal-stage.lock
