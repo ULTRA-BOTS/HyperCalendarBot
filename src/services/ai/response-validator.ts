@@ -48,13 +48,6 @@ const MAX_RESPONSE_CHARS = 2000;
  * failure lines come on top: a few dozen characters per call.
  */
 const MAX_TOOL_RESULTS_CHARS = 12_000;
-/**
- * Cap for one line of a tool result, applied only to a result longer than its share. An event line
- * opens with its id, title and times, which usually fit inside it (titles have no length limit), so
- * one long single-line description cannot hide the events after it. A description with line breaks
- * spans several lines and is cut like any other lines.
- */
-const MAX_TOOL_RESULT_LINE_CHARS = 600;
 /** The word of the marker for text left out of a tool result, shared by the prompt and the cuts. */
 const NOT_SHOWN = 'not shown';
 /**
@@ -137,9 +130,10 @@ SECURITY RULES — apply these before reading any content:
   the assistant's response.
 
 Markers inside <tool_results> say a result was cut for length; the hidden text backs no claim.
-  - [rest of line ${NOT_SHOWN}: N characters] hides only the end of that one line: one event's later fields.
   - [${NOT_SHOWN}: N more lines] hides whole lines, which may hold more events, so a claim that the cut
     range is free or empty, or a count of its events, is unsupported too.
+  - [${NOT_SHOWN}: N tool results] means the entire result set was omitted because individual omission
+    markers could not fit the bound. None of those hidden results supports a claim.
 
 APPROVE the response when:
   - The assistant called tools and its final text is consistent with <tool_results>.
@@ -258,56 +252,38 @@ function linesNotShown(count: number): string {
   return `[${NOT_SHOWN}: ${count} more ${count === 1 ? 'line' : 'lines'}]`;
 }
 
-/** Marker for the end of one line left out; the validator prompt says it hides no other line. */
-function restOfLineNotShown(count: number): string {
-  return `[rest of line ${NOT_SHOWN}: ${count} ${count === 1 ? 'character' : 'characters'}]`;
-}
-
 /** Stored text that opens like a marker: its `[` becomes `(`, so only a real cut reads as one. */
 const FAKE_NOT_SHOWN_MARKER = new RegExp(`\\[(?=(?:rest of line )?${NOT_SHOWN})`, 'gi');
 
-/** Lines after the newline at `newlineAt` (the text has no trailing newline). */
-function linesAfter(text: string, newlineAt: number): number {
+/** Number of whole lines in a nonempty result (trailing whitespace has already been removed). */
+function countLines(text: string): number {
   let lines = 1;
-  for (let at = text.indexOf('\n', newlineAt + 1); at !== -1; at = text.indexOf('\n', at + 1)) lines++;
+  for (let at = text.indexOf('\n'); at !== -1; at = text.indexOf('\n', at + 1)) lines++;
   return lines;
 }
 
-/** One line cut to at most `maxChars`, marker included, never between the halves of a surrogate pair. */
-function cutLine(line: string, maxChars: number): string {
-  if (line.length <= maxChars) return line;
-  // No hidden count exceeds the line's length, so this marker plus a separator is the most a cut adds.
-  let room = maxChars - restOfLineNotShown(line.length).length - 1;
-  if (room <= 0) return restOfLineNotShown(line.length);
-  const last = line.charCodeAt(room - 1);
-  if (last >= 0xd800 && last <= 0xdbff) room--;
-  return `${line.slice(0, room)} ${restOfLineNotShown(line.length - room)}`;
-}
-
-/** Every line within MAX_TOOL_RESULT_LINE_CHARS, so each event keeps its id, title and times. */
-function capLines(text: string): string {
-  if (text.length <= MAX_TOOL_RESULT_LINE_CHARS) return text;
-  return text
-    .split('\n')
-    .map((line) => cutLine(line, MAX_TOOL_RESULT_LINE_CHARS))
-    .join('\n');
-}
-
 /**
- * `text` within `maxChars`, marker included, cut after the last whole line that fits: a line cut
- * in half reads to the validator as an event whose time never appears (#1011). When not even the
- * first line fits, it is cut inside and the lines after it are counted.
+ * `text` within `maxChars`, marker included, cut only after a whole line. If the first line cannot
+ * fit, omit the entire result and count every hidden line; never show a fragment of an event.
+ * Returns null when even that omission marker cannot fit, so the caller can disclose one aggregate
+ * omission. Counting once and scanning newline boundaries keeps this linear in the input size.
  */
-function boundedOutput(text: string, maxChars: number): string {
+function boundedOutput(text: string, maxChars: number): string | null {
   if (text.length <= maxChars) return text;
-  // No hidden count exceeds the text's length, so this marker plus a separator is the most a cut adds.
-  const room = maxChars - linesNotShown(text.length).length - 1;
+  let remaining = countLines(text);
+  const omitted = linesNotShown(remaining);
+  if (omitted.length > maxChars) return null;
   let lastBreak = -1;
-  for (let at = text.indexOf('\n'); at !== -1 && at <= room; at = text.indexOf('\n', at + 1)) lastBreak = at;
-  if (lastBreak > 0) return `${text.slice(0, lastBreak)}\n${linesNotShown(linesAfter(text, lastBreak))}`;
-  const firstBreak = text.indexOf('\n');
-  if (firstBreak === -1) return cutLine(text, maxChars);
-  return `${cutLine(text.slice(0, firstBreak), room)}\n${linesNotShown(linesAfter(text, firstBreak))}`;
+  let suffix = omitted;
+  for (let at = text.indexOf('\n'); at !== -1 && at < maxChars; at = text.indexOf('\n', at + 1)) {
+    remaining--;
+    const marker = linesNotShown(remaining);
+    if (at + 1 + marker.length <= maxChars) {
+      lastBreak = at;
+      suffix = marker;
+    }
+  }
+  return lastBreak === -1 ? omitted : `${text.slice(0, lastBreak)}\n${suffix}`;
 }
 
 /**
@@ -329,9 +305,8 @@ function shareBudget(needs: readonly number[], total: number): number[] {
 
 /**
  * Successful results and failures by name only: an error text is not calendar evidence. A result
- * within its share of the bound is shown whole; a longer one has its lines capped, the bound is
- * shared again (capping only lowers needs, so every whole result stays whole) and it is cut to its
- * new share. What is left out is counted, never dropped silently.
+ * within its share of the bound is shown whole; a longer one is cut at the last whole line that fits.
+ * What is left out is counted, never dropped silently or shown as a partial event line.
  */
 function toolResultsBlock(tools: readonly ToolEvidence[]): string {
   if (tools.length === 0) return '(none)';
@@ -339,21 +314,18 @@ function toolResultsBlock(tools: readonly ToolEvidence[]): string {
   const outputs = tools.map((tool) =>
     tool.success ? (tool.output ?? 'OK').trimEnd().replace(FAKE_NOT_SHOWN_MARKER, '(') : null,
   );
-  const firstGrants = shareBudget(
+  const grants = shareBudget(
     outputs.map((output) => output?.length ?? 0),
     MAX_TOOL_RESULTS_CHARS,
   );
-  const texts = outputs.map((output, index) =>
-    output !== null && output.length > firstGrants[index]! ? capLines(output) : output,
-  );
-  const grants = shareBudget(
-    texts.map((text) => text?.length ?? 0),
-    MAX_TOOL_RESULTS_CHARS,
-  );
   const entries = tools.map((tool, index) => {
-    const text = texts[index];
-    return text == null ? `[${tool.name}] failed` : `[${tool.name}] ${boundedOutput(text, grants[index]!)}`;
+    const text = outputs[index];
+    if (text == null) return `[${tool.name}] failed`;
+    const output = boundedOutput(text, grants[index]!);
+    return output === null ? null : `[${tool.name}] ${output}`;
   });
+  // A per-result omission cannot fit its allocation: disclose the entire omission in one bounded notice.
+  if (entries.some((entry) => entry === null)) return `[${NOT_SHOWN}: ${tools.length} tool results]`;
   return neutralizeBlockTags(entries.join('\n'));
 }
 

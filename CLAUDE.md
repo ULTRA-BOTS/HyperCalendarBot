@@ -2,6 +2,8 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
+Read [Test placement and heavy work](AGENTS.md#test-placement-and-heavy-work) before testing or shipping. It defines the current owner/agent policy: full suites and coverage run only in established CI or an authorized RunPod workflow, and agent releases use the documented hosted-only command with the PR number first. Older manual server-test and fallback instructions do not authorize an agent route.
+
 > **Universal mandatory behavior is NOT restated here.** Cross-project mandates — atomic
 > commits, TDD red-first, AI-review-before-commit, delegating non-trivial work to subagents,
 > the visual-proof cycle, dead-code investigation, secret-scanning, the green-CI-gated `gh ship`
@@ -23,7 +25,7 @@ Never use absolute paths for common tools — they are on the shell PATH:
 Default to using Bun instead of Node.js.
 
 - Use `bun <file>` instead of `node <file>` or `ts-node <file>`
-- Use `bun test` instead of `jest` or `vitest`
+- Use Bun tests instead of `jest` or `vitest`; local execution is limited to one bounded test file under the policy above
 - Use `bun build <file.html|file.ts|file.css>` instead of `webpack` or `esbuild`
 - Use `bun install` instead of `npm install` or `yarn install` or `pnpm install`; to reproduce CI use `bun install --frozen-lockfile` (see the deploy runbook, "bun lockfile and --frozen-lockfile")
 - Use `bun run <script>` instead of `npm run <script>` or `yarn run <script>` or `pnpm run <script>`
@@ -45,7 +47,7 @@ Default to using Bun instead of Node.js.
 ```sh
 bun run src/index.ts                        # start the bot
 bun test test/services/intent/intent-learner.test.ts  # run a single test file (the local limit)
-# ALL tests / coverage: on the server (server-run), never locally — the exact line is in AGENTS.md § Heavy work runs on the server
+# Full suites / coverage: established CI or authorized RunPod only — AGENTS.md § Test placement and heavy work
 bun run lint                                # check linting
 bun run lint:fix                            # auto-fix lint issues
 bun run format                              # format with Biome
@@ -514,7 +516,7 @@ Optional features that depend on an env var must deactivate gracefully when the 
 - **Every commit must have tests**: no committing code without corresponding test coverage.
   New tool handlers, new utilities, new AI tools, bug fixes — all need tests in the same commit.
 - **Regression tests for every bugfix**: reproduce the exact bug scenario in a test BEFORE fixing.
-- **Maintain ~80% test coverage**: run `bun test --coverage` regularly. Currently at ~93% lines.
+- **Maintain ~80% test coverage**: run coverage regularly in established CI or an authorized RunPod workflow. Currently at ~93% lines.
   New files must have corresponding test files. No shipping untested code.
 - **Centralize test casts in factory functions** — see "Test-only cast exceptions" in Coding Guidelines.
 - **Tests must assert behavior, not mock wiring** — "mock was called with X" is a weak assertion.
@@ -542,14 +544,15 @@ Optional features that depend on an env var must deactivate gracefully when the 
      isn't a false positive.
   `codex` is the Codex CLI (Google DeepMind) — an AI code review tool installed globally.
   If `codex` is not found, skip steps 3-4 but do NOT skip the self-review in step 2.
-- **Commits must NEVER break the tree**: before `git commit`, all of the following must pass clean:
+- **Commits must NEVER break the tree**: before `git commit`, applicable bounded tests and static checks must pass; before merge, require the full exact-head suite through the approved route:
   - `tsc --noEmit` — zero type errors
   - `bun run lint` — zero lint errors AND zero warnings
-  - `bun test` — all tests green: one file locally when the change is truly local; the full
-    suite on the server (AGENTS.md § Heavy work runs on the server) before the final commit of a
-    multi-commit series
-  If any of these are red, fix the root cause before committing. Never commit on top of a broken tree
-  with a "will fix in next commit" note.
+  - Tests — at most one bounded local file for a local change; the full exact-head suite
+    runs only in established CI or an authorized RunPod workflow before merge
+    (AGENTS.md § Test placement and heavy work)
+  Fix red static checks or applicable bounded local tests before committing. A red exact-head full
+  suite blocks merge: fix its cause in a new reviewed commit and require the approved CI/RunPod
+  route to pass for that new head before merging.
 - **Always restart the bot** after code changes to src/. Kill by exact PID, verify 1 process running.
 
 ## MTProto / Pyrogram
@@ -666,14 +669,14 @@ Full runbook: `docs/reference/deploy-runbook.md` (Docker, Dockerfile, bun lockfi
 
 ### Server
 
-- **Host**: `root@odroidn2` (home ODROID-N2+, Tailscale MagicDNS name; aarch64, Armbian trixie, 6 cores, 3.7 GB RAM, root on microSD) since 2026-10-09 22:30 UTC (#784). Shared with ExpenseSyncBot, HyperSummaryBot, mextner.com and three self-hosted GitHub runners.
-- **Images**: linux/arm64 only, built by CI on `ubuntu-24.04-arm` or by the local fallback.
-- **Image store**: the odroid's Docker 29 uses the containerd image store (other projects' containers live there; do not switch it). An image's `.Id` and a container's `.Image` are its manifest digest there, not the config digest. The release keeps `config_digest` as its identity; the activator compares loaded and running images with the archive's indexed `manifest_digest` on containerd (the config digest on a classic store). The first odroid release (run 38018033717, 2026-10-10) failed on this. Runbook "Image identity".
+- **Host**: `root@bananapi-m4` (home Banana Pi BPI-M4, Tailscale MagicDNS name; aarch64, Armbian 26.11 trixie, 4 Cortex-A53 cores, 1.7 GB usable RAM plus 864 MB zram swap, root on microSD) since 2026-11-20 (#1015); the ODROID-N2+ `root@odroidn2` before that, from 2026-10-09 (#784). Shared with ExpenseSyncBot, HyperSummaryBot, cloudflared, Caddy and five self-hosted GitHub runners. Scripts named `odroid-*` keep their historic names. Move record and rollback: runbook "Move of 2026-11-20 to the Banana Pi".
+- **Images**: linux/arm64 only, built by CI on `ubuntu-24.04-arm`. The existing local fallback is operator reference, not an authorized agent release route.
+- **Image store**: production's Docker 29 uses the containerd image store (do not switch it). An image's `.Id` and a container's `.Image` are its manifest digest there, not the config digest. The release keeps `config_digest` as its identity; the activator compares loaded and running images with the archive's indexed `manifest_digest` on containerd (the config digest on a classic store). The first odroid release (run 38018033717, 2026-10-10) failed on this. Runbook "Image identity".
 - **Deploy path**: `/opt/hypercal`. Container mounts `/opt/hypercal/data`, reads `/opt/hypercal/.env`.
-- **Domain**: `hypercal.mextner.com` (`PUBLIC_DOMAIN` in `/opt/hypercal/.env`; the Telegram webhook, Google OAuth redirect and Calendar watch-channel addresses are all built from it by `src/config/public-url.ts`). Since 2026-10-25 (#828) TLS and ingress are Cloudflare's: the proxied CNAME `hypercal` points at the tunnel `odroid-home` (cloudflared on the odroid, remotely managed, one hostname rule per name), whose rule sends `hypercal.mextner.com` to `http://localhost:3001`, the bot's published port. Every path reaches the bot; its own routes decide (admin endpoints need the bearer token). The old name `hypercal.invntrm.ru` (DigitalOcean droplet `104.248.84.190`, tailnet node `do-edge`, Caddy proxy to `100.116.57.66:3001`) is being retired together with the droplet and nothing registered with Telegram or Google uses it any more. Tunnel rules, the rollback and the move record: runbook "Public ingress".
-- **Caddy config**: the repo `Caddyfile` is the retired DO ingress config for `hypercal.invntrm.ru` (applied by hand on DO, never loaded on the odroid). It stays only because the release artifact still carries it; it goes with the droplet.
-- **CI deploy**: the `deploy` job runs on the odroid's self-hosted runner `odroid-hcb` (user `hcb-runner`, no docker group) and only pipes its `GITHUB_TOKEN` on stdin to `sudo -n /usr/local/sbin/hypercal-activate-release <sha>` (`scripts/odroid-activate-release.sh`). Root checks main and deploys only the `release-<sha>` artifact named by the `release-artifact` commit status, which the GitHub-hosted build job posts (it alone has `statuses: write`). Root trusts nothing else from the runner. No SSH secrets. Runner setup and trust model: runbook "Odroid runner".
-- **Cron**: odroid: `0 3 * * *` backup. DO (until the droplet is retired): `*/2 * * * *` external watchdog, an older copy of `scripts/healthcheck-alert.sh` that probes the retired `hypercal.invntrm.ru` (log `/opt/hypercal/logs/healthcheck.log`; sends Telegram straight through the Bot API); the current script builds its probe and alert URLs from `PUBLIC_DOMAIN` in the `.env` it reads. It was commented out from 2026-10-10 to 2026-10-24 and is re-enabled; the stale `/tmp/hypercal-down` left from the first period had to be removed first (runbook "Shared Server"). The odroid has no watchdog cron.
+- **Domain**: `hypercal.mextner.com` (`PUBLIC_DOMAIN` in `/opt/hypercal/.env`; the Telegram webhook, Google OAuth redirect and Calendar watch-channel addresses are all built from it by `src/config/public-url.ts`). Since 2026-10-25 (#828) TLS and ingress are Cloudflare's: the proxied CNAME `hypercal` points at the tunnel `bananapi-m4` (cloudflared on the Banana, remotely managed, one hostname rule per name; the odroid's tunnel `odroid-home` until 2026-11-20), whose rule sends `hypercal.mextner.com` to `http://localhost:3001`, the bot's published port. Every path reaches the bot; its own routes decide (admin endpoints need the bearer token). The old name `hypercal.invntrm.ru` (DigitalOcean droplet `104.248.84.190`, tailnet node `do-edge`, Caddy proxy to the odroid's `100.116.57.66:3001`) is being retired together with the droplet and nothing registered with Telegram or Google uses it any more. Tunnel rules, the rollback and the move record: runbook "Public ingress".
+- **Caddy config**: the repo `Caddyfile` is the retired DO ingress config for `hypercal.invntrm.ru` (applied by hand on DO, never loaded on the production host). It stays only because the release artifact still carries it; it goes with the droplet.
+- **CI deploy**: the `deploy` job runs on the Banana's self-hosted runner `bananapi-hcb` (user `hcb-runner`, no docker group) and only pipes its `GITHUB_TOKEN` on stdin to `sudo -n /usr/local/sbin/hypercal-activate-release <sha>` (`scripts/odroid-activate-release.sh`). Root checks main and deploys only the `release-<sha>` artifact named by the `release-artifact` commit status, which the GitHub-hosted build job posts (it alone has `statuses: write`). Root trusts nothing else from the runner. No SSH secrets. Runner setup and trust model: runbook "Self-hosted runners".
+- **Timers and cron**: on the Banana, root systemd timers `hcb-backup-db` (03:00 Europe/Belgrade), `hcb-log-retention` (hourly :17) and `hcb-stage-log-retention` (hourly :23), declared in the `bananapi-m4` machine config; they replace the odroid's root cron. DO (until the droplet is retired): `*/2 * * * *` external watchdog, an older copy of `scripts/healthcheck-alert.sh` that probes the retired `hypercal.invntrm.ru` (log `/opt/hypercal/logs/healthcheck.log`; sends Telegram straight through the Bot API); the current script builds its probe and alert URLs from `PUBLIC_DOMAIN` in the `.env` it reads. It was commented out from 2026-10-10 to 2026-10-24 and is re-enabled; the stale `/tmp/hypercal-down` left from the first period had to be removed first (runbook "Shared Server"). The production host has no watchdog timer.
 - **Alerts**: the queue is the bot's own SQLite table `alerts`: the bot (crashes, worker failures), CI `notify-failure` and `healthcheck-alert.sh` POST to `/admin/alerts`, and `GET /admin/alerts/next` pops one (destructive). A bot that is down cannot store its own DOWN alert, so the consumer probes `/ready` itself. The consumer is the systemd user service `hcb-alert-watcher` on the owner's Ubuntu PC (`scripts/hcb-alert-watcher.ts`, installed by `scripts/install-alert-watcher.sh`; token in the keychain as `hcb-alert-watcher/admin-alert-token`): three failed readiness probes or a fresh queued alert start one detached omp investigation through `rig-detached-omp` (tmux window `hcb-alert-<utc stamp>` in the `main` session), at most one per 30 minutes, one per alert id. The session is read-only first, never restarts/rolls back/merges without the owner, and reports with `tg report`. It probes `hypercal.mextner.com`, the public host since #828 (override with `HCB_BASE_URL`; the old `hypercal.invntrm.ru` is being retired). The macOS LaunchAgent that used to do this was removed with the Mac. Runbook "Alert watcher".
 - **Never renumber existing migrations** — only append new ones at the end.
 - **Every new migration ships `docs/reference/migrations/<name>.md`** starting with the front matter from the runbook's "Schema gate" section (`rollback-compatible`, `data-deletion`). Without it the deploy refuses the release; `rollback-compatible: no` or `data-deletion: yes` needs a reviewed migration procedure. `test/python/test_migration_gate.py` checks every checked-in doc.
@@ -723,8 +726,9 @@ Plans live in `docs/plans/`. Do NOT use `docs/superpowers/plans/`.
 /loop 20 min — check ralphex progress
 ```
 In the loop, check: `git log --oneline -5`, `git diff --stat`, and the test file(s) the
-current task touches (`bun test test/<one>.test.ts`; the full suite only on the server,
-AGENTS.md § Heavy work runs on the server).
+current task touches (at most one bounded `bun test test/<one>.test.ts` locally; full suites
+run only in established CI or an authorized RunPod workflow,
+AGENTS.md § Test placement and heavy work).
 
 **Important:** ralphex manages its own Claude sessions. Don't run it while actively editing the same
 files in another terminal. Use `--worktree` if you need isolation.

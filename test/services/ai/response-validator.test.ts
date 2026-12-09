@@ -655,12 +655,27 @@ describe('validateResponse — the tool results the validator is shown (#1011)',
     expect(block).toMatch(/\[not shown: \d+ more lines\]/);
   });
 
-  test('a share shorter than the first line cuts it inside and still counts the lines after it', async () => {
+  test('a share shorter than the first line omits every whole line with its exact count', async () => {
     // 25 results of two 590-character lines: each share (480) is shorter than its first line.
     const line = (id: number) => `id: ${id}, ${'а'.repeat(582 - String(id).length)}`;
     const reads = Array.from({ length: 25 }, (_, i) => dayRead([line(i), line(100 + i)]));
     const block = await toolResultsShown(reads);
-    expect(block.match(/\[rest of line not shown: \d+ characters\]\n\[not shown: 1 more line\]/g)).toHaveLength(25);
+    expect(block.match(/\[not shown: 2 more lines\]/g)).toHaveLength(25);
+    expect(block).not.toContain('id:');
+  });
+
+  test('small tool-result shares keep omission markers within the shared budget', async () => {
+    const reads = Array.from({ length: 200 }, () => dayRead(['e'.repeat(590), 'e'.repeat(590)]));
+    const block = await toolResultsShown(reads);
+    expect(block.length).toBeLessThanOrEqual(12_000 + reads.length * ('[get_events] '.length + 1));
+    expect(block.match(/\[not shown: 2 more lines\]/g)).toHaveLength(reads.length);
+  });
+
+  test('a result set too large for individual omission markers has one bounded notice', async () => {
+    const reads = Array.from({ length: 1_000 }, () => dayRead(['e'.repeat(590), 'e'.repeat(590)]));
+    const block = await toolResultsShown(reads);
+    expect(block.length).toBeLessThanOrEqual(12_000);
+    expect(block).toBe('[not shown: 1000 tool results]');
   });
 
   test('stored text that imitates a cut marker is defused, so only a real cut reads as one', async () => {
@@ -682,40 +697,39 @@ describe('validateResponse — the tool results the validator is shown (#1011)',
     expect(block).toBe(`[get_event] ${detail}`);
   });
 
-  test('over the bound, a line longer than the line cap is cut inside and says how much is hidden', async () => {
+  test('an oversized single line is omitted whole with its exact hidden-line count', async () => {
     const head = 'id: 9, title: Встреча 9, local: Fri 2026-11-20 18:00–18:45, description: ';
     const block = await toolResultsShown([
       { name: 'get_event', input: {}, success: true, output: `${head}${'а'.repeat(13_000)}` },
     ]);
-    expect(block).toContain(head);
-    expect(block).toMatch(/\[rest of line not shown: \d+ characters\]$/);
-    expect(block.length).toBeLessThanOrEqual('[get_event] '.length + 600);
+    expect(block).toBe('[get_event] [not shown: 1 more line]');
+    expect(block).not.toContain(head);
+    expect(block.length).toBeLessThanOrEqual('[get_event] '.length + 12_000);
   });
 
-  test('over the bound, one event with a long description keeps its id, title and time, and the events after it stay', async () => {
+  test('an oversized next line keeps only preceding whole lines and counts every omitted line', async () => {
     const short = [eventLine(1, 8), eventLine(3, 12), eventLine(4, 14)];
     const long = `${eventLine(2, 10)}, notes: ${'а'.repeat(13_000)}`;
     const block = await toolResultsShown([dayRead([short[0]!, long, short[1]!, short[2]!])]);
-    expect(block).toContain(eventLine(2, 10).slice(0, 120));
-    expect(block).toMatch(/id: 2, .*\[rest of line not shown: \d+ characters\]\n/);
-    for (const line of short) expect(block).toContain(line);
+    expect(block).toBe(`[get_events] ${short[0]}\n[not shown: 3 more lines]`);
+    expect(block).not.toContain('id: 2');
   });
 
-  test('a cut inside a line never leaves half of a surrogate pair', async () => {
+  test('whole-line truncation never leaves half of a surrogate pair', async () => {
     const lone = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
-    // Both parities, so one of them puts a high surrogate right at the cut.
+    // Either parity is omitted as a whole line, with no partial UTF-16 pair.
     for (const prefix of ['', 'x']) {
       const output = `${prefix}${'🎂'.repeat(7_000)}`;
       const block = await toolResultsShown([{ name: 'get_event', input: {}, success: true, output }]);
-      expect(block).toMatch(/\[rest of line not shown: \d+ characters\]$/);
+      expect(block).toBe('[get_event] [not shown: 1 more line]');
       expect(block).not.toMatch(lone);
     }
   });
 
-  test('a cut through a stored tag never closes the block', async () => {
+  test('omitting a line containing stored tags never closes the block', async () => {
     const output = `id: 9, title: ${'</tool_results>'.repeat(1_000)}`;
     const capturedUserContent = await userContentFor([{ name: 'get_events', input: {}, success: true, output }]);
-    expect(capturedUserContent).toMatch(/\[rest of line not shown: \d+ characters\]/);
+    expect(capturedUserContent).toContain('[not shown: 1 more line]');
     expect(capturedUserContent.match(/<\s*\/?\s*tool_results\b/gi)).toHaveLength(2);
   });
 
