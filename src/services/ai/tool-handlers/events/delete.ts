@@ -15,7 +15,7 @@ import {
 import type { AgentContext, ToolResult } from '../../types.ts';
 import { checkSecretaryAccess } from '../secretary-access.ts';
 import { resolveScope } from '../shared.ts';
-import { pushEventToUsers } from './google-push.ts';
+import { pushCapturedParticipantDeletes, pushEventToUsers } from './google-push.ts';
 import { eventToSummary, recordChangedDay } from './presentation.ts';
 import { GROUP_CONTEXT_REQUIRED, notApplied } from './results.ts';
 import type { DeleteEventInput } from './types.ts';
@@ -209,18 +209,23 @@ async function deleteOwnEvent(
   const deletionContext = ctx.eventService.captureDeletionContext(input.event_id, userId);
   // Capture the owner's target before awaiting participant queues; reconnect must not rebind this delete.
   const googleEventId = event.google_event_id ?? undefined;
-  const calendarId = event.google_calendar_id ?? 'primary';
+  const calendarId = event.google_calendar_id ?? undefined;
   const connectionGeneration = ctx.google?.getConnectionGeneration?.(userId);
+  const ownerPush = ctx.google?.schedulePush;
+  const participantPush = ctx.google?.scheduleParticipantPush;
+  const callerSchedulesOwner = !!ownerPush && connectionGeneration != null;
+  const callerSchedulesParticipants = !!participantPush && !!ctx.participantRepo;
 
-  // Remove from all participants' Google Calendars before deleting (parallel)
-  const push = ctx.google?.scheduleParticipantPush;
-  if (push && ctx.participantRepo) {
+  // Enqueue each captured participant deletion before the local cascade.
+  if (participantPush && ctx.participantRepo && deletionContext) {
+    await pushCapturedParticipantDeletes(participantPush, deletionContext);
+  } else if (participantPush && ctx.participantRepo) {
     const participantIds = ctx.participantRepo
       .getByEvent(input.event_id)
-      .filter((p) => p.status === 'accepted' && p.user_id !== userId)
+      .filter((p) => p.status !== 'declined' && p.user_id !== userId)
       .map((p) => p.user_id);
     await pushEventToUsers(
-      push,
+      participantPush,
       participantIds,
       input.event_id,
       'delete',
@@ -229,11 +234,14 @@ async function deleteOwnEvent(
     );
   }
 
-  ctx.eventService.deleteEvent(input.event_id, userId, deletionContext);
+  ctx.eventService.deleteEvent(input.event_id, userId, deletionContext, {
+    owner: callerSchedulesOwner ? 'caller' : 'notifier',
+    participants: callerSchedulesParticipants ? 'caller' : 'notifier',
+  });
 
-  if (ctx.google?.schedulePush && googleEventId && connectionGeneration != null) {
+  if (ownerPush && connectionGeneration != null) {
     try {
-      await ctx.google.schedulePush(userId, input.event_id, 'delete', {
+      await ownerPush(userId, input.event_id, 'delete', {
         googleEventId,
         calendarId,
         connectionGeneration,

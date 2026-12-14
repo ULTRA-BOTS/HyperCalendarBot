@@ -450,9 +450,10 @@ export class SyncService {
   private async deleteOwnerCopy(api: GoogleCalendarApi, event: GooglePushSnapshot): Promise<GooglePushDisposition> {
     const userId = event.user_id;
     const eventId = event.id;
-    const calendarId = event.google_calendar_id ?? 'primary';
+    const calendarId = event.google_calendar_id;
     const externalIdUnknown = !event.google_event_id;
-    if (event.google_event_id) {
+    const targetUnknown = externalIdUnknown || !calendarId;
+    if (event.google_event_id && calendarId) {
       try {
         await api.deleteEvent(calendarId, event.google_event_id);
       } catch (err) {
@@ -466,15 +467,15 @@ export class SyncService {
       },
       (acknowledgement) => {
         const details =
-          acknowledgement.outcome === 'synced' && !externalIdUnknown
+          acknowledgement.outcome === 'synced' && !targetUnknown
             ? undefined
             : JSON.stringify({
                 kind: 'google_push_ack',
                 version: 1,
                 ...acknowledgement,
-                ...(externalIdUnknown
+                ...(targetUnknown
                   ? {
-                      outcome: 'external_id_unknown',
+                      outcome: externalIdUnknown ? 'external_id_unknown' : 'external_calendar_unknown',
                       localOutcome: acknowledgement.outcome,
                       requiresReconciliation: true,
                     }
@@ -487,11 +488,11 @@ export class SyncService {
         this.logPush(userId, eventId, 'delete', event.google_event_id ?? undefined, details);
       },
     );
-    return externalIdUnknown || acknowledgement.requiresReconciliation ? 'retained_for_reconciliation' : 'confirmed';
+    return targetUnknown || acknowledgement.requiresReconciliation ? 'retained_for_reconciliation' : 'confirmed';
   }
 
   /** A queued delete remains an obligation even after local deletion stopped the normal pending scan. */
-  private retainUnattemptedOwnerDeletion(
+  retainUnattemptedOwnerDeletion(
     userId: number,
     eventId: number,
     connectionGeneration: number | undefined,
@@ -523,7 +524,7 @@ export class SyncService {
             ...(provenConnection && observed
               ? {
                   observedBindingGeneration: observed.google_binding_generation,
-                  calendarId: observed.google_calendar_id ?? 'primary',
+                  calendarId: observed.google_calendar_id,
                   targetProvenance: 'observed_binding_on_original_connection',
                 }
               : {}),
@@ -540,7 +541,8 @@ export class SyncService {
     action: 'create' | 'update',
     creation?: { via: CopyOrigin; duplicates?: number },
   ): CopyDisposition {
-    const acknowledgement = this.pushes.acknowledge(event, copy, (acknowledgement) => {
+    const confirmedCopy = { ...copy, calendarId: event.google_calendar_id ?? 'primary' };
+    const acknowledgement = this.pushes.acknowledge(event, confirmedCopy, (acknowledgement) => {
       const details =
         acknowledgement.outcome === 'synced'
           ? creation
@@ -1235,7 +1237,7 @@ export class SyncService {
   ): Promise<GooglePushDisposition> {
     const { userId, eventId, link } = snapshot;
     const target =
-      execution.googleEventId !== undefined
+      execution.googleEventId !== undefined && execution.calendarId !== undefined
         ? { googleEventId: execution.googleEventId, calendarId: execution.calendarId }
         : null;
     if (!target) {

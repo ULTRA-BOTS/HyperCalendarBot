@@ -10,7 +10,12 @@ import { logger } from '../../utils/logger.ts';
 import { computeEventDiff, snapshotFromCalendarEvent } from '../google/change-detection.ts';
 import type { ReminderMaterializer } from '../notification/materializer.ts';
 import type { DomainEventBus } from '../scheduled/domain-event-bus.ts';
-import type { ChangeNotifierOptions, EventChangeNotifier, EventDeletionContext } from './event-change-notifier.ts';
+import type {
+  ChangeNotifierOptions,
+  EventChangeNotifier,
+  EventDeletionContext,
+  GoogleDeleteDispatch,
+} from './event-change-notifier.ts';
 import {
   computeFreeSpans,
   isWithinMembership,
@@ -176,16 +181,30 @@ export class EventService {
     return event?.owner_type === 'user' ? this.changeNotifier?.captureDeletionContext(event) : undefined;
   }
 
-  deleteEvent(id: number, userId: number, deletionContext?: EventDeletionContext): boolean {
+  deleteEvent(
+    id: number,
+    userId: number,
+    deletionContext?: EventDeletionContext,
+    googleDeleteDispatch?: GoogleDeleteDispatch,
+  ): boolean {
     if (deletionContext && (deletionContext.eventId !== id || deletionContext.ownerId !== userId)) {
       throw new Error('Deletion context belongs to a different event or owner');
     }
     const event = this.eventRepo.findById(id, userId);
     if (this.changeNotifier && event) {
-      const context = deletionContext ? this.changeNotifier.refreshDeletionContext(event, deletionContext) : undefined;
-      this.changeNotifier.onEventDeleted({ event, source: 'bot', deletionContext: context }).catch((err) => {
-        logger.error({ err, eventId: id }, 'EventChangeNotifier.onEventDeleted failed');
-      });
+      const context = deletionContext
+        ? this.changeNotifier.refreshDeletionContext(event, deletionContext, googleDeleteDispatch)
+        : undefined;
+      this.changeNotifier
+        .onEventDeleted({
+          event,
+          source: 'bot',
+          deletionContext: context,
+          ...(googleDeleteDispatch ? { googleDeleteDispatch } : {}),
+        })
+        .catch((err) => {
+          logger.error({ err, eventId: id }, 'EventChangeNotifier.onEventDeleted failed');
+        });
     }
     if (this.materializer) {
       this.materializer.deleteForEvent(id);

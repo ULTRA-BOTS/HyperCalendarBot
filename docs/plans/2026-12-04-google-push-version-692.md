@@ -122,8 +122,9 @@ The owner scheduler rejects group master rows before marking them pending. The r
 scene/scheduler regression also checks that member-copy pull policy stays enabled.
 A participant repair rejects a replaced account before Redis inspection and checks
 again after it; participant update receipts share the link acknowledgement transaction.
-Skipped writes retain their returned disposition and do not become permanent unresolved
-external-effect records. Captured deletes and uncertain writes still keep their evidence.
+Skipped writes retain their returned disposition as evidence about that attempt.
+It does not prove that an earlier attempt never wrote: valid push observations remain
+unresolved until reconciliation establishes their external result.
 
 Legacy Redis payloads are normalized to a typed execution context before credentials
 are obtained. Required participant execution context precedes optional repository overrides.
@@ -237,3 +238,73 @@ endpoint fails the fixture; this source change does not claim a completed CI exe
 Historical mapping ownership after OAuth reconnect remains separate: current account generation
 beside a retained old Google ID is not origin proof. The queued/in-flight fences here do not make
 OAuth rebinding atomic; GH-274/GH-1065 still require proven adoption or an explicit unknown state.
+
+## Candidate 10: keep failure evidence separate from replay authority
+
+Terminal failure capture preserves the original DELETE calendar/event pair, including
+its absence. A current mapping is stored separately as unproven observation; its missing
+calendar remains null. Equality with today's mapping does not authorize a new target.
+
+New failure receipts identify whether a complete pair came from the captured payload.
+Older receipts still decode and remain available, but a DELETE receipt without that
+proof cannot be manually replayed. The actual worker regression covers terminal OAuth
+failure, durable receipt creation, the public repair helper and a direct queued repair.
+
+The temporary baseline-replay step and artifact step are identical in both existing
+test jobs, preserving the unchanged workflow-parity assertion. Their branch condition
+makes the deploy push path inactive. Both copies are removed after baseline evidence
+has been retained and before final integration; full-suite selection is unchanged.
+
+### One producer owns each deletion dispatch
+
+The AI caller and change notifier now declare owner and participant queue responsibility
+independently. Missing capabilities keep the notifier's existing default; invitation-card
+updates, participant notifications, commit ordering and Google-origin behavior remain intact.
+The participant audience includes every non-declined copy except the owner. The public
+composition matrix checks AI, commands/service callers, partial capabilities and an absent
+notifier through the real scheduler and worker. It expects one owner job and one job for each
+participant copy, rather than accepting duplicate producer jobs.
+
+A caller's explicit captured absence is immutable: the scheduler no longer fills it from
+a later mapping. A delete with a known event ID but unknown calendar remains incomplete;
+the runtime refuses it before OAuth. A target-free owner delete retains the observed
+binding without issuing an external DELETE, even when the current row is still pending.
+
+A first CREATE acknowledgement now stores the actual request calendar and new Google ID
+together under the existing revision/binding guard. Historical unknown calendars are not
+backfilled. UPDATE acknowledgement preserves the captured calendar after the same guard;
+this is not proof of historical mapping ownership or atomic OAuth rebinding.
+
+The earlier candidate-9 description of a second enriched saved-target job is superseded:
+when a create completes during the caller's enqueue await, the local cascade preserves
+the later observed binding as a separate unresolved record instead of enqueueing a second
+DELETE. This observation is derived from the current row and binding guard, not linked to
+an acknowledgement receipt; it has no push-failure replay authority. The held-boundary fixture
+checks one job per copy, preserved external identity after pruning, refusal by the actual
+manual-repair helper, and no extra DELETE. The default-calendar case also checks that the
+combined first ID/calendar acknowledgement increments the binding once.
+
+Queue acceptance still does not make event mutation and enqueue atomic; that gap and
+automatic compensation for retained late-created copies remain in
+[the durable-operation slice](https://github.com/alex-mextner/HyperCalendarBot/issues/1065).
+These changes and fixtures are prepared source, not completed CI or production evidence.
+
+
+## Inactive connections retain deletion obligations
+
+Native10 found that caller ownership could suppress the notifier after the participant scheduler silently
+skipped revoked or missing sync. The caller now passes the original deletion context to participant
+scheduling. When no notifier exists, the producer captures the target synchronously before checking
+delivery eligibility. DELETE preserves that captured target or absence through disabled sync; the
+worker's existing connection-unavailable receipt remains unresolved and survives pruning. No external
+write or automatic repair is authorized by that receipt. Create/update eligibility is unchanged.
+
+The public composition fixtures cover owner and participant targets with revoked or missing sync, plus
+both scheduler-only revoked paths. They assert one queued obligation per copy, no Google call for the
+unavailable account, retained original provenance and manual-repair refusal. These fixtures have been
+authored but not executed; established CI remains required.
+
+The held-CREATE fixture now expects a null calendar where no calendar was captured. It still asserts
+that the later create is retained and cannot supply permission for the earlier DELETE. The queue-add
+factory is shared without moving the process-wide BullMQ mock, and the historical-null pull fixture
+name now states its deliberate setup.

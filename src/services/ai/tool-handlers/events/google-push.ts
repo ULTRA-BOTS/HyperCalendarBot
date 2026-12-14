@@ -1,5 +1,6 @@
 // Execution of captured Google fan-outs, shared by event updates and deletions.
 import { logger } from '../../../../utils/logger.ts';
+import type { EventDeletionContext } from '../../../event/event-change-notifier.ts';
 import type { AgentContext } from '../../types.ts';
 
 export type ParticipantPush = NonNullable<NonNullable<AgentContext['google']>['scheduleParticipantPush']>;
@@ -43,5 +44,32 @@ export async function pushEventToUsers(
     eventId,
     failureMessage,
     userIdKey,
+  );
+}
+
+/** The original operation snapshot owns these targets; a later current mapping is not an input. */
+export async function pushCapturedParticipantDeletes(
+  push: ParticipantPush,
+  context: EventDeletionContext,
+): Promise<void> {
+  const targets: CapturedGooglePush[] = [];
+  for (const [userId, job] of context.participantPushes) {
+    if (!job) continue;
+    targets.push({
+      userId,
+      kind: 'participant',
+      push: () =>
+        push(userId, context.eventId, 'delete', {
+          connectionGeneration: job.connectionGeneration,
+          googleEventId: job.googleEventId,
+          calendarId: job.calendarId,
+        }),
+    });
+  }
+  await executeCapturedGooglePushes(
+    targets,
+    context.eventId,
+    'scheduleParticipantPush delete failed',
+    'participantUserId',
   );
 }

@@ -11,6 +11,7 @@ const ackOutcome = z.enum([
   'superseded',
   'missing',
   'external_id_unknown',
+  'external_calendar_unknown',
   'deletion_binding_changed',
   'participation_changed',
   'delete_not_attempted',
@@ -30,6 +31,8 @@ export const GooglePushAckReceiptCodec = jsonCodec(
     bindingGeneration: generation.optional(),
     calendarId: z.string().nullable().optional(),
     previousGoogleEventId: z.string().nullable().optional(),
+    originalGoogleEventId: z.string().nullable().optional(),
+    originalCalendarId: z.string().nullable().optional(),
     localOutcome: ackOutcome.optional(),
     localState: z.enum(['missing', 'soft_deleted', 'cancelled', 'not_pending']).optional(),
     observedConnectionGeneration: generation.nullable().optional(),
@@ -37,7 +40,11 @@ export const GooglePushAckReceiptCodec = jsonCodec(
     observedMappingId: generation.optional(),
     observedCalendarId: z.string().nullable().optional(),
     targetProvenance: z
-      .enum(['observed_binding_on_original_connection', 'observed_mapping_without_original_binding'])
+      .enum([
+        'observed_binding_on_original_connection',
+        'observed_mapping_without_original_binding',
+        'observed_after_caller_enqueue',
+      ])
       .optional(),
   }),
 );

@@ -142,6 +142,7 @@ describe('Google push acknowledges a specific local version', () => {
     expect(pending.sync_status).toBe('pending_push');
     expect(disposition).toBe('newer_local_change');
     expect(pending.google_event_id).toBe('synthetic-copy-1');
+    expect(pending.google_calendar_id).toBe('primary');
     // Explicit subsequent call proves ID reuse, not durable automatic enqueue/rescheduling.
     expect(await service.pushEvent(google.api, USER, eventId, 'create')).toBe('confirmed');
     expect(google.inserts).toBe(1);
@@ -209,6 +210,7 @@ describe('Google push acknowledges a specific local version', () => {
     const tombstone = events.findByIdIncludingSoftDeleted(eventId, USER)!;
     expect(tombstone.is_deleted).toBe(1);
     expect(tombstone.google_event_id).toBe('synthetic-copy-1');
+    expect(tombstone.google_calendar_id).toBe('primary');
     expect(tombstone.sync_status).not.toBe('synced');
     expect(google.copies.size).toBe(1); // Cleanup is a separate durable obligation, never an invented success.
     const receipt = sync.getRecentLogs(USER, 1)[0]!;

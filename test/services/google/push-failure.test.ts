@@ -1,6 +1,6 @@
 import { Database } from 'bun:sqlite';
 import { describe, expect, mock, test } from 'bun:test';
-import { type JobsOptions, UnrecoverableError } from 'bullmq';
+import { UnrecoverableError } from 'bullmq';
 import { OAuth2Client } from 'google-auth-library';
 import type { EnvConfig } from '../../../src/config/env.ts';
 import { migrations } from '../../../src/database/migrations.ts';
@@ -26,13 +26,19 @@ import { createParticipantPushScheduler, createPushScheduler } from '../../../sr
 import { retryFailedGooglePush } from '../../../src/services/google/retry-failed-push.ts';
 import type { GoogleSyncJobData } from '../../../src/services/google/sync-queue.ts';
 import { ReminderMaterializer } from '../../../src/services/notification/materializer.ts';
+import { registerDeleteFailureProvenanceTests } from '../../helpers/google-delete-failure-provenance.ts';
+import { registerLateCreateDeleteTests } from '../../helpers/google-late-create-deletion.ts';
+import { registerPublicDeleteDispatchTests } from '../../helpers/google-public-delete-dispatch.ts';
 import {
   GooglePushAckReceiptCodec,
   GooglePushInvalidGenerationInputCodec,
   GooglePushReconciliationReceiptCodec,
 } from '../../helpers/google-push-receipts.ts';
-import { expectSupersededDeleteRetained, expectUncertainPushRetained } from '../../helpers/google-push-uncertainty.ts';
-import { makeGoogleApi, makeGoogleJob, makeGoogleQueue } from '../../helpers/google-sync-mocks.ts';
+import {
+  agePruneAndAssertUncertainPush,
+  seedLegacyDeleteAndAssertRetention,
+} from '../../helpers/google-push-uncertainty.ts';
+import { makeGoogleApi, makeGoogleJob, makeGoogleQueue, makeQueueAdd } from '../../helpers/google-sync-mocks.ts';
 import { awaitOperationBoundary } from '../../helpers/held-operation.ts';
 import { mockBullmq } from '../../helpers/mock-bullmq.ts';
 import { flushPromises } from '../../helpers/mock-context.ts';
@@ -67,12 +73,6 @@ function makeConfig(partial: Partial<EnvConfig>): EnvConfig {
 
 function makeOAuthService(partial: Partial<GoogleOAuthService>): GoogleOAuthService {
   return partial as unknown as GoogleOAuthService;
-}
-
-function makeQueueAdd() {
-  return mock(async (name: string, data: GoogleSyncJobData, options?: JobsOptions) =>
-    makeGoogleJob(data, options, options?.jobId, name),
-  );
 }
 
 function actualPushFixture(api: Partial<GoogleCalendarApi>) {
@@ -122,7 +122,12 @@ function actualPushFixture(api: Partial<GoogleCalendarApi>) {
 
 function expectReconnectedDeletionReceipts(sync: GoogleSyncRepository, userId: number): void {
   const allReceipts = sync.getRecentLogs(userId, 10);
-  const changedBinding = allReceipts.find((row) => row.details?.includes('deletion_binding_changed'));
+  const changedBindings = allReceipts.filter((row) => {
+    const receipt = GooglePushAckReceiptCodec.safeParse(row.details);
+    return receipt.success && receipt.data.outcome === 'deletion_binding_changed';
+  });
+  expect(changedBindings).toHaveLength(1);
+  const changedBinding = changedBindings[0];
   expect(changedBinding?.google_event_id).toBe(
     userId === USER_ID ? 'replacement-owner-copy' : 'replacement-participant-copy',
   );
@@ -131,8 +136,8 @@ function expectReconnectedDeletionReceipts(sync: GoogleSyncRepository, userId: n
     originalConnectionGeneration: 0,
     requiresReconciliation: true,
   });
-  const receipts = allReceipts.filter((row) => row.details?.includes('google_push_reconciliation'));
-  expect(receipts).toHaveLength(2);
+  const receipts = allReceipts.filter((row) => GooglePushReconciliationReceiptCodec.safeParse(row.details).success);
+  expect(receipts).toHaveLength(1);
   for (const receipt of receipts) {
     expect(GooglePushReconciliationReceiptCodec.parse(receipt.details!)).toMatchObject({
       kind: 'google_push_reconciliation',
@@ -143,41 +148,6 @@ function expectReconnectedDeletionReceipts(sync: GoogleSyncRepository, userId: n
         googleEventId: userId === USER_ID ? 'original-owner-copy' : 'original-participant-copy',
         calendarId: userId === USER_ID ? 'original-owner-calendar' : 'original-participant-calendar',
       },
-    });
-  }
-}
-
-type DeleteCaptureScenario = 'existing_participant_binding' | 'new_participant_binding' | 'owner_binding';
-
-function expectLearnedDeletionTarget(
-  scenario: DeleteCaptureScenario,
-  queued: GoogleSyncJobData[],
-  sync: GoogleSyncRepository,
-  participantId: number,
-  creatingUser: number,
-  ownerCreate: boolean,
-): void {
-  const learned = queued.filter((data) => data.googleEventId === 'confirmed-during-enqueue');
-  if (scenario === 'new_participant_binding') {
-    expect(learned).toEqual([]);
-    const retained = sync
-      .getRecentLogs(participantId, 10)
-      .find((row) => row.details?.includes('deletion_binding_changed'));
-    expect(retained?.google_event_id).toBe('confirmed-during-enqueue');
-    expect(GooglePushAckReceiptCodec.parse(retained!.details!)).toMatchObject({
-      outcome: 'deletion_binding_changed',
-      requiresReconciliation: true,
-      connectionGeneration: 0,
-      originalConnectionGeneration: 0,
-      calendarId: 'primary',
-    });
-  } else {
-    expect(learned).toHaveLength(1);
-    expect(learned[0]).toMatchObject({
-      action: 'delete',
-      userId: creatingUser,
-      connectionGeneration: 0,
-      calendarId: ownerCreate ? 'original-owner-calendar' : 'original-participant-calendar',
     });
   }
 }
@@ -232,7 +202,8 @@ describe('delete access failures preserve the original Google target', () => {
       eventId: f.event.id,
       action: 'delete',
       connectionGeneration: 0,
-      ...(type === 'push-participant-event' ? { googleEventId: 'original-copy', calendarId: 'shared-calendar' } : {}),
+      googleEventId: 'original-copy',
+      calendarId: 'shared-calendar',
     };
     return { ...f, error, deleteEvent, userId, data };
   }
@@ -270,7 +241,8 @@ describe('delete access failures preserve the original Google target', () => {
     try {
       await capturedProcessor({ id: 'already-deleted', name: type, data: f.data, attemptsMade: 0 });
       expect(f.deleteEvent).toHaveBeenCalledWith('shared-calendar', 'original-copy');
-      if (type === 'push-event') expect(f.eventRepo.findById(f.event.id, 100)).toBeNull();
+      // The saved owner-target worker owns external delivery; local deletion belongs to its producer.
+      if (type === 'push-event') expect(f.eventRepo.findById(f.event.id, 100)?.google_event_id).toBe('original-copy');
       else expect(f.participantSyncRepo.getByUserAndEvent(200, f.event.id)).toBeNull();
       expectDeleteFailureReceipt(f.syncRepo, f.userId, 410, f.notices, 'shared-calendar', 'original-copy');
     } finally {
@@ -463,7 +435,7 @@ describe('owner deletion through the tool, notifier and actual worker', () => {
       release.resolve();
       expect((await deleting).success).toBe(true);
       await flushPromises();
-      expect(queued).toHaveLength(4);
+      expect(queued).toHaveLength(2);
       for (const [index, data] of queued.entries()) {
         expect(data).toMatchObject({
           connectionGeneration: 0,
@@ -497,7 +469,7 @@ describe('owner deletion through the tool, notifier and actual worker', () => {
 
   test.each([
     404, 410,
-  ])('duplicate captured owner delete distinguishes Google %s from proved absence', async (goneCode) => {
+  ])('one owner dispatch remains conservative if its captured job is delivered twice (%s)', async (goneCode) => {
     const { db, ctx } = createEventToolFixture();
     const events = new EventRepository(db);
     const sync = new GoogleSyncRepository(db);
@@ -572,8 +544,10 @@ describe('owner deletion through the tool, notifier and actual worker', () => {
       );
       await flushPromises();
       expect(result.success).toBe(true);
-      expect(queued).toHaveLength(2);
-      for (const [index, data] of queued.entries()) {
+      expect(queued).toHaveLength(1);
+      // Duplicate worker invocation models at-least-once delivery, not a second producer job.
+      const deliveries = [queued[0]!, queued[0]!];
+      for (const [index, data] of deliveries.entries()) {
         expect(data).toMatchObject({
           type: 'push-event',
           action: 'delete',
@@ -582,7 +556,7 @@ describe('owner deletion through the tool, notifier and actual worker', () => {
           googleEventId: 'captured-delete-copy',
         });
         const pending = capturedProcessor({
-          id: `owner-delete-${index}`,
+          id: 'owner-delete',
           name: data.type,
           data,
           attemptsMade: 4,
@@ -1678,7 +1652,8 @@ describe('incomplete Google deletion targets and unavailable credentials', () =>
         localOutcome: 'synced',
         requiresReconciliation: true,
         connectionGeneration: 0,
-        calendarId: 'primary',
+        // No calendar was captured; a later CREATE target does not authorize this earlier DELETE.
+        calendarId: null,
       });
       release.resolve();
       expect(await create).toBe('retained_for_reconciliation');
@@ -1872,206 +1847,12 @@ describe('planned-calendar failure receipts through the real repair producer and
   });
 });
 
-describe('delete capture learns only a proven same-binding create acknowledgement', () => {
-  for (const scenario of ['existing_participant_binding', 'new_participant_binding', 'owner_binding'] as const) {
-    test(`AI delete preserves a create that returns during queue.add (${scenario})`, async () => {
-      const { db, ctx } = createEventToolFixture();
-      const events = new EventRepository(db);
-      const sync = new GoogleSyncRepository(db);
-      const calendars = new GoogleCalendarRepository(db);
-      const participants = new ParticipantRepository(db);
-      const copies = new ParticipantGoogleSyncRepository(db);
-      const participantId = 200;
-      ctx.userRepo.create({ telegram_id: participantId, timezone: 'UTC' });
-      const event = ctx.eventService.createEvent({
-        user_id: USER_ID,
-        title: 'Create acknowledged before the local delete',
-        start_at: new Date(Date.now() + 86_400_000).toISOString(),
-        timezone: 'UTC',
-      });
-      const ownerCreate = scenario === 'owner_binding';
-      const creatingUser = ownerCreate ? USER_ID : participantId;
-      events.updateSyncFields(event.id, {
-        google_calendar_id: 'original-owner-calendar',
-        sync_status: 'pending_push',
-        ...(ownerCreate ? {} : { google_event_id: 'original-owner-copy' }),
-      });
-      participants.add(event.id, participantId, 'accepted');
-      if (scenario !== 'new_participant_binding') {
-        copies.upsert(participantId, event.id, {
-          google_calendar_id: 'original-participant-calendar',
-          sync_status: 'pending_push',
-          ...(ownerCreate ? { google_event_id: 'original-participant-copy' } : {}),
-        });
-      }
-      const originalMapping = copies.getByUserAndEvent(participantId, event.id);
-      for (const userId of [USER_ID, participantId]) sync.upsertSyncState(userId, 'synthetic-scope');
-      const createEntered = Promise.withResolvers<void>();
-      const createRelease = Promise.withResolvers<void>();
-      const enqueueEntered = Promise.withResolvers<void>();
-      const enqueueRelease = Promise.withResolvers<void>();
-      const queued: GoogleSyncJobData[] = [];
-      const deleteEvent = mock(async (_calendar: string, _id: string) => {});
-      let held = false;
-      mockQueueAdd.mockImplementation(async (_name, data) => {
-        queued.push(data);
-        if (!held && data.type === 'push-participant-event') {
-          held = true;
-          enqueueEntered.resolve();
-          await enqueueRelease.promise;
-        }
-        return { id: 'synthetic-job' };
-      });
-      const pendingOperations: Promise<unknown>[] = [];
-      try {
-        const { queue, changeNotifier } = createGoogleSyncQueue({
-          db,
-          eventRepo: events,
-          syncRepo: sync,
-          calendarRepo: calendars,
-          participantSyncRepo: copies,
-          config: makeConfig({}),
-          redisUrl: 'redis://localhost:6379',
-          oauthService: makeOAuthService({ getAuthClient: async () => new OAuth2Client() }),
-          createCalendarApi: () =>
-            makeGoogleApi({
-              findBotEventCopies: async () => [],
-              insertEvent: async () => {
-                createEntered.resolve();
-                await createRelease.promise;
-                return { id: 'confirmed-during-enqueue', etag: '"confirmed"' };
-              },
-              deleteEvent,
-            }),
-          sendMessage: async () => {},
-          changeNotifierDeps: {
-            participantRepo: participants,
-            participantSyncRepo: copies,
-            editProposalRepo: new EditProposalRepository(db),
-            invitationRepo: new InvitationRepository(db),
-            materializer: new ReminderMaterializer(
-              new EventReminderRepository(db),
-              new NotificationPreferencesRepository(db),
-            ),
-            notifyUser: async () => {},
-            editMessage: async () => {},
-            getUserLang: () => 'en',
-            getUserName: () => 'Synthetic user',
-          },
-        });
-        const createType = ownerCreate ? 'push-event' : 'push-participant-event';
-        const create = capturedProcessor({
-          id: 'create-before-deletion',
-          name: createType,
-          data: {
-            type: createType,
-            userId: creatingUser,
-            eventId: event.id,
-            action: 'create',
-            connectionGeneration: 0,
-          },
-          attemptsMade: 0,
-          opts: { attempts: 5 },
-        });
-        pendingOperations.push(create);
-        await awaitOperationBoundary(createEntered.promise, create);
-        const deleting = handleDeleteEvent(
-          {
-            ...ctx,
-            toolOrigin: 'intent_workflow',
-            participantRepo: participants,
-            eventService: new EventService({ eventRepo: events, changeNotifier }),
-            google: {
-              googleCalendarRepo: calendars,
-              getConnectionGeneration: (userId) => sync.getConnectionGeneration(userId),
-              schedulePush: createPushScheduler(sync, events, queue),
-              scheduleParticipantPush: createParticipantPushScheduler(sync, copies, queue),
-            },
-          },
-          { event_id: event.id },
-        );
-        pendingOperations.push(deleting);
-        await awaitOperationBoundary(enqueueEntered.promise, deleting);
-        createRelease.resolve();
-        await create;
-        const linked = ownerCreate
-          ? events.findById(event.id, USER_ID)
-          : copies.getByUserAndEvent(participantId, event.id);
-        expect(linked?.google_event_id).toBe('confirmed-during-enqueue');
-        if (scenario === 'existing_participant_binding') {
-          expect(copies.getByUserAndEvent(participantId, event.id)?.id).toBe(originalMapping?.id);
-        }
-        // The serial worker may take the accepted job before the producer's enqueue await returns.
-        // Its original ID-less payload cannot acquire the mapping established by the prior create.
-        if (!ownerCreate) {
-          const data = queued[0]!;
-          expect(data.type).toBe('push-participant-event');
-          expect(data.googleEventId).toBeUndefined();
-          expect(data.calendarId).toBeUndefined();
-          await capturedProcessor({
-            id: 'pre-cascade-idless-delete',
-            name: data.type,
-            data,
-            attemptsMade: 0,
-            opts: { attempts: 5 },
-          });
-          expect(deleteEvent).not.toHaveBeenCalled();
-          expect(copies.getByUserAndEvent(participantId, event.id)?.google_event_id).toBe('confirmed-during-enqueue');
-          const retained = sync.getRecentLogs(participantId, 10).find((row) => row.action === 'delete');
-          expect(retained?.google_event_id).toBe('confirmed-during-enqueue');
-          expect(GooglePushAckReceiptCodec.parse(retained!.details!)).toMatchObject({
-            outcome: 'delete_not_attempted',
-            requiresReconciliation: true,
-            connectionGeneration: 0,
-            calendarId: null,
-            observedMappingId: copies.getByUserAndEvent(participantId, event.id)!.id,
-            targetProvenance: 'observed_mapping_without_original_binding',
-          });
-        }
-        enqueueRelease.resolve();
-        expect((await deleting).success).toBe(true);
-        await flushPromises();
-        expect(events.findById(event.id, USER_ID)).toBeNull();
-        expect(copies.getByUserAndEvent(participantId, event.id)).toBeNull();
-
-        expectLearnedDeletionTarget(scenario, queued, sync, participantId, creatingUser, ownerCreate);
-
-        // Continue the serial drain; participant job zero already ran before the local cascade.
-        const pendingJobs = ownerCreate ? queued : queued.slice(1);
-        for (const [index, data] of pendingJobs.entries()) {
-          await capturedProcessor({
-            id: `delete-after-ack-${index}`,
-            name: data.type,
-            data,
-            attemptsMade: 0,
-            opts: { attempts: 5 },
-          });
-        }
-        const newCopyDeletes = deleteEvent.mock.calls.filter(([, id]) => id === 'confirmed-during-enqueue');
-        expect(newCopyDeletes).toHaveLength(scenario === 'new_participant_binding' ? 0 : 1);
-        if (scenario === 'new_participant_binding') {
-          db.run("UPDATE sync_log SET created_at = datetime('now', '-60 days')");
-          sync.pruneOldLogs(30);
-          expect(
-            sync
-              .getRecentLogs(participantId, 10)
-              .some(
-                (row) =>
-                  row.google_event_id === 'confirmed-during-enqueue' &&
-                  row.details?.includes('deletion_binding_changed'),
-              ),
-          ).toBe(true);
-        }
-      } finally {
-        createRelease.resolve();
-        enqueueRelease.resolve();
-        await Promise.allSettled(pendingOperations);
-        await flushPromises();
-        mockQueueAdd.mockImplementation(async () => ({ id: 'synthetic-job' }));
-        db.close();
-      }
-    });
-  }
+registerLateCreateDeleteTests({
+  createQueue: createGoogleSyncQueue,
+  config: makeConfig({}),
+  makeOAuthService,
+  processJob: (job) => capturedProcessor(job),
+  queueAdd: mockQueueAdd,
 });
 
 test('a confirmed participant delete stays confirmed when only the local cascade removed its mapping', async () => {
@@ -2337,7 +2118,7 @@ describe('unresolved effects survive retries and local supersession', () => {
       }
       expect(insertEvent).toHaveBeenCalledTimes(1);
       expect(f.notices).toEqual([]);
-      expectUncertainPushRetained(f.db, f.syncRepo, data, reason);
+      agePruneAndAssertUncertainPush(f.db, f.syncRepo, data, reason);
     } finally {
       f.db.close();
     }
@@ -2380,11 +2161,20 @@ describe('unresolved effects survive retries and local supersession', () => {
       await expect(deleting).rejects.toBe(error);
       expect(f.eventRepo.findById(f.event.id, 100)?.sync_status).toBe('pending_push');
       expect(f.notices).toEqual([]);
-      expectSupersededDeleteRetained(f.db, f.syncRepo, data);
+      seedLegacyDeleteAndAssertRetention(f.db, f.syncRepo, data);
     } finally {
       release.resolve();
       await Promise.allSettled(pendingOperations);
       f.db.close();
     }
   });
+});
+
+registerDeleteFailureProvenanceTests(actualPushFixture, (job) => capturedProcessor(job));
+
+registerPublicDeleteDispatchTests({
+  createQueue: createGoogleSyncQueue,
+  config: makeConfig({ PUBLIC_DOMAIN: 'https://example.invalid' }),
+  makeOAuthService,
+  processJob: (job) => capturedProcessor(job),
 });

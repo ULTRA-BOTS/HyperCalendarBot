@@ -238,6 +238,9 @@ export function createGoogleSyncQueue(deps: GoogleSyncQueueDeps) {
           : { connectionGeneration },
       );
     }
+    if (action === 'delete' && target.kind === 'current') {
+      return syncService.retainUnattemptedOwnerDeletion(userId, eventId, connectionGeneration);
+    }
     if (action === 'delete' && target.kind === 'captured') {
       try {
         await api.deleteEvent(target.calendarId, target.googleEventId);
