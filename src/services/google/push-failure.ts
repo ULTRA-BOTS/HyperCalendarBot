@@ -32,6 +32,12 @@ const PushVersionSchema = z.object({
 });
 type PushVersion = z.infer<typeof PushVersionSchema>;
 
+const ObservedDeleteTargetSchema = z.object({
+  provenance: z.literal('unproven_current_binding'),
+  googleEventId: z.string().min(1),
+  calendarId: z.string().min(1).nullable(),
+});
+
 export const PushFailureReceiptCodec = jsonCodec(
   z.object({
     kind: z.literal('push_failed'),
@@ -43,6 +49,8 @@ export const PushFailureReceiptCodec = jsonCodec(
     fingerprint: z.string(),
     localVersion: PushVersionSchema.nullable().optional(),
     superseded: z.boolean(),
+    deleteTargetProvenance: z.enum(['captured_payload', 'unproven']).optional(),
+    observedTarget: ObservedDeleteTargetSchema.optional(),
     /** Local supersession never proves that an external delete completed. */
     requiresReconciliation: z.boolean().optional(),
     resolvedAt: z.string().optional(),
@@ -53,6 +61,8 @@ export type PushFailureReceipt = z.infer<typeof PushFailureReceiptCodec>;
 export interface PushAttempt {
   payload: z.infer<typeof PushPayloadSchema>;
   fingerprint: string;
+  deleteTargetProvenance?: 'captured_payload' | 'unproven';
+  observedTarget?: z.infer<typeof ObservedDeleteTargetSchema>;
   /** null means the attempted owner row was absent; undefined decodes old receipts/participant attempts. */
   localVersion?: PushVersion | null;
   status: SyncStatus | null;
@@ -72,12 +82,16 @@ interface PushFailureDeps {
 type PushLink = Pick<CalendarEvent, 'google_event_id' | 'google_calendar_id' | 'google_etag' | 'sync_status'>;
 type PushPayload = z.infer<typeof PushPayloadSchema>;
 
+function pushErrorCode(error: unknown): number | undefined {
+  return typeof error === 'object' && error !== null && 'code' in error && typeof error.code === 'number'
+    ? error.code
+    : undefined;
+}
+
 function pushTarget(payload: PushPayload, link: PushLink | null | undefined): PushPayload {
-  const directDelete = payload.action === 'delete' && payload.googleEventId;
-  const googleId = directDelete ? payload.googleEventId : (link?.google_event_id ?? payload.googleEventId);
-  const calendarId = directDelete
-    ? (payload.calendarId ?? 'primary')
-    : (link?.google_calendar_id ?? payload.calendarId ?? 'primary');
+  const deleting = payload.action === 'delete';
+  const googleId = deleting ? payload.googleEventId : (link?.google_event_id ?? payload.googleEventId);
+  const calendarId = deleting ? payload.calendarId : (link?.google_calendar_id ?? payload.calendarId ?? 'primary');
   // Canonical field order matters: a receipt is parsed through Zod before being captured again.
   return {
     type: payload.type,
@@ -87,6 +101,25 @@ function pushTarget(payload: PushPayload, link: PushLink | null | undefined): Pu
     calendarId,
     googleEventId: googleId || undefined,
     connectionGeneration: payload.connectionGeneration,
+  };
+}
+
+function deleteTargetEvidence(
+  payload: PushPayload,
+  link: PushLink | null | undefined,
+): Pick<PushAttempt, 'deleteTargetProvenance' | 'observedTarget'> {
+  if (payload.action !== 'delete') return {};
+  return {
+    deleteTargetProvenance: payload.googleEventId && payload.calendarId ? 'captured_payload' : 'unproven',
+    ...(link?.google_event_id
+      ? {
+          observedTarget: {
+            provenance: 'unproven_current_binding',
+            googleEventId: link.google_event_id,
+            calendarId: link.google_calendar_id ?? null,
+          },
+        }
+      : {}),
   };
 }
 
@@ -172,6 +205,7 @@ export class GooglePushFailures {
     return {
       payload: target,
       fingerprint: targetFingerprint(target, event, link),
+      ...deleteTargetEvidence(payload, link),
       localVersion: owner ? this.ownerVersion(ownerEvent) : undefined,
       status: link?.sync_status ?? null,
       eventExists: owner ? !!ownerEvent && !ownerEvent.is_deleted && !ownerEvent.is_cancelled : !!event,
@@ -219,6 +253,7 @@ export class GooglePushFailures {
       ...(returnedDisposition !== undefined ? { returnedDisposition } : {}),
       payload: parsed.data,
       ...(attempt ? { attemptedTarget: attempt.payload, localVersion: attempt.localVersion } : {}),
+      ...(attempt?.observedTarget ? { observedTarget: attempt.observedTarget } : {}),
     });
     this.deps.db
       .transaction(() => {
@@ -226,7 +261,8 @@ export class GooglePushFailures {
         this.deps.syncRepo.logSync({
           user_id: parsed.data.userId,
           event_id: parsed.data.eventId,
-          google_event_id: attempt?.payload.googleEventId ?? parsed.data.googleEventId,
+          google_event_id:
+            attempt?.payload.googleEventId ?? parsed.data.googleEventId ?? attempt?.observedTarget?.googleEventId,
           direction: 'push',
           action: parsed.data.action,
           details,
@@ -266,6 +302,15 @@ export class GooglePushFailures {
         this.deps.syncRepo.getConnectionGeneration(parsed.data.payload.userId)
     ) {
       throw new StalePushRetryError('The original Google connection is no longer current; reconciliation required');
+    }
+    if (
+      parsed.success &&
+      parsed.data.payload.action === 'delete' &&
+      (parsed.data.deleteTargetProvenance !== 'captured_payload' ||
+        !parsed.data.payload.googleEventId ||
+        !parsed.data.payload.calendarId)
+    ) {
+      throw new StalePushRetryError('The failed delete has no proven original target; reconciliation is required');
     }
     if (
       !parsed.success ||
@@ -310,10 +355,7 @@ export class GooglePushFailures {
         // Manual attempts keep one unresolved receipt and one notice, but must re-enter the terminal state.
         if (attempt.failureLogId !== undefined || this.deps.syncRepo.findUnresolvedPushFailure(payload.userId, jobId))
           return false;
-        const code =
-          typeof error === 'object' && error !== null && 'code' in error && typeof error.code === 'number'
-            ? error.code
-            : undefined;
+        const code = pushErrorCode(error);
         const receipt: PushFailureReceipt = {
           kind: 'push_failed',
           version: 1,
@@ -324,12 +366,14 @@ export class GooglePushFailures {
           fingerprint: attempt.fingerprint,
           localVersion: attempt.localVersion,
           superseded: !applicable,
+          deleteTargetProvenance: attempt.deleteTargetProvenance,
+          observedTarget: attempt.observedTarget,
           ...(payload.action === 'delete' ? { requiresReconciliation: true } : {}),
         };
         this.deps.syncRepo.logSync({
           user_id: payload.userId,
           event_id: payload.eventId,
-          google_event_id: payload.googleEventId,
+          google_event_id: payload.googleEventId ?? attempt.observedTarget?.googleEventId,
           direction: 'push',
           action: payload.action,
           details: JSON.stringify(receipt),

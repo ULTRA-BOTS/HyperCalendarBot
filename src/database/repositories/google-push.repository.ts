@@ -34,6 +34,7 @@ interface GooglePushAcknowledgement {
 
 interface ConfirmedGoogleCopy {
   id: string;
+  calendarId: string;
   etag?: string;
 }
 
@@ -137,20 +138,27 @@ export class GooglePushRepository {
         if (outcome === 'synced') {
           this.db
             .query(
-              `UPDATE events SET google_event_id = ?, google_etag = COALESCE(?, google_etag),
+              `UPDATE events SET google_event_id = ?, google_calendar_id = ?, google_etag = COALESCE(?, google_etag),
                sync_status = 'synced', last_synced_at = ?, updated_at = datetime('now')
              WHERE id = ? AND user_id = ?`,
             )
-            .run(copy.id, copy.etag ?? null, new Date().toISOString(), snapshot.id, snapshot.user_id);
+            .run(
+              copy.id,
+              snapshot.google_event_id ? snapshot.google_calendar_id : copy.calendarId,
+              copy.etag ?? null,
+              new Date().toISOString(),
+              snapshot.id,
+              snapshot.user_id,
+            );
         } else if (!snapshot.google_event_id && (outcome === 'newer_local_change' || outcome === 'deleted')) {
           // Keep the confirmed external identity, including on a soft-deleted tombstone.
           // Do not settle a later edit, resurrect the event, or claim its Google deletion happened.
           this.db
             .query(
-              `UPDATE events SET google_event_id = ?, google_etag = COALESCE(?, google_etag)
+              `UPDATE events SET google_event_id = ?, google_calendar_id = ?, google_etag = COALESCE(?, google_etag)
              WHERE id = ? AND user_id = ?`,
             )
-            .run(copy.id, copy.etag ?? null, snapshot.id, snapshot.user_id);
+            .run(copy.id, copy.calendarId, copy.etag ?? null, snapshot.id, snapshot.user_id);
         }
         record(acknowledgement);
         return acknowledgement;

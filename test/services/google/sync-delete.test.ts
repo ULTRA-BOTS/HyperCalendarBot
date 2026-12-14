@@ -1,7 +1,7 @@
 // Google → bot deletions (#844): what the bot does when an event is deleted in Google Calendar,
 // against a Google double that behaves like the production API observed on 2026-10-26: a deleted
 // event comes back as a tombstone that KEEPS its extendedProperties (the bot's own marker), the bot
-// stores no calendar id for the events it pushed, and a delta is read page by page.
+// may have historical pushed rows with no saved calendar ID, and a delta is read page by page.
 import { Database } from 'bun:sqlite';
 import { afterEach, beforeEach, describe, expect, type Mock, spyOn, test } from 'bun:test';
 import type { calendar_v3 } from 'googleapis';
@@ -237,8 +237,8 @@ describe('Google deletions reach the bot (#844)', () => {
     return calendarRepo.getCalendarByGoogleId(USER, calendarId)!.sync_token;
   }
 
-  /** The production path: the bot creates the event and pushes it; no calendar id is stored for it. */
-  async function createAndPush(
+  /** Create through the real push, then model a historical row whose calendar was never saved. */
+  async function createHistoricalNullCalendarCopy(
     google: GoogleDouble,
     overrides: { recurrence_rule?: string; start_at?: string; all_day?: boolean; timezone?: string } = {},
   ) {
@@ -254,6 +254,9 @@ describe('Google deletions reach the bot (#844)', () => {
     });
     eventRepo.updateSyncFields(event.id, { sync_status: 'pending_push' });
     await service.pushEvent(google.api, USER, event.id, 'create');
+    expect(eventRepo.findById(event.id, USER)?.google_calendar_id).toBe('primary');
+    // Keep the original legacy-null pull coverage; this is fixture setup, never a production backfill.
+    db.run('UPDATE events SET google_calendar_id = NULL WHERE id = ?', [event.id]);
     // Pushed long ago: a reconcile keeps only what was synced around the time of its read.
     eventRepo.updateSyncFields(event.id, { last_synced_at: '2026-01-01T00:00:00.000Z' });
     const pushed = eventRepo.findById(event.id, USER)!;
@@ -281,9 +284,9 @@ describe('Google deletions reach the bot (#844)', () => {
   }
 
   describe('single events', () => {
-    test('an event the bot pushed (no calendar id stored) is removed when Google deletes it', async () => {
+    test('a historical pushed event with no saved calendar ID is removed when Google deletes it', async () => {
       const google = makeGoogle();
-      const pushed = await createAndPush(google);
+      const pushed = await createHistoricalNullCalendarCopy(google);
       await connect(google);
 
       google.deleteInGoogle(pushed.google_event_id!);
@@ -297,7 +300,7 @@ describe('Google deletions reach the bot (#844)', () => {
 
     test('an event the bot pushed to the primary alias is removed when Google deletes it', async () => {
       const google = makeGoogle();
-      const pushed = await createAndPush(google);
+      const pushed = await createHistoricalNullCalendarCopy(google);
       eventRepo.updateSyncFields(pushed.id, { google_calendar_id: 'primary' });
       await connect(google);
 
@@ -322,7 +325,7 @@ describe('Google deletions reach the bot (#844)', () => {
 
     test('a deletion read from another calendar never removes an event pushed to the primary one', async () => {
       const google = makeGoogle();
-      const pushed = await createAndPush(google);
+      const pushed = await createHistoricalNullCalendarCopy(google);
       setToken(SECONDARY, 'secondary-token');
       // Google ids are unique per calendar only: the secondary calendar has its own event with this id.
       google.deleteInGoogle(pushed.google_event_id!);
@@ -348,7 +351,7 @@ describe('Google deletions reach the bot (#844)', () => {
 
     test('the same delta read again deletes nothing twice and sends nothing twice', async () => {
       const google = makeGoogle();
-      const pushed = await createAndPush(google);
+      const pushed = await createHistoricalNullCalendarCopy(google);
       await connect(google);
       const tokenBefore = storedToken(PRIMARY);
       google.deleteInGoogle(pushed.google_event_id!);
@@ -369,7 +372,7 @@ describe('Google deletions reach the bot (#844)', () => {
 
     test('deleting the whole series removes the master and its exceptions', async () => {
       const google = makeGoogle();
-      const master = await createAndPush(google, { recurrence_rule: WEEKLY });
+      const master = await createHistoricalNullCalendarCopy(google, { recurrence_rule: WEEKLY });
       const exception = eventRepo.createException(master.id, {
         user_id: USER,
         title: 'Planning',
@@ -388,7 +391,7 @@ describe('Google deletions reach the bot (#844)', () => {
 
     test('deleting one occurrence cancels that occurrence and keeps the series', async () => {
       const google = makeGoogle();
-      const master = await createAndPush(google, { recurrence_rule: WEEKLY });
+      const master = await createHistoricalNullCalendarCopy(google, { recurrence_rule: WEEKLY });
       await connect(google);
 
       google.deleteInstanceInGoogle(master.google_event_id!, '2026-06-09T13:00:00+03:00');
@@ -411,7 +414,7 @@ describe('Google deletions reach the bot (#844)', () => {
 
     test('the same occurrence deletion read twice leaves one exception', async () => {
       const google = makeGoogle();
-      const master = await createAndPush(google, { recurrence_rule: WEEKLY });
+      const master = await createHistoricalNullCalendarCopy(google, { recurrence_rule: WEEKLY });
       await connect(google);
       const tokenBefore = storedToken(PRIMARY)!;
       google.deleteInstanceInGoogle(master.google_event_id!, '2026-06-09T13:00:00+03:00');
@@ -426,7 +429,7 @@ describe('Google deletions reach the bot (#844)', () => {
 
     test('an occurrence the bot already changed is cancelled, not duplicated', async () => {
       const google = makeGoogle();
-      const master = await createAndPush(google, { recurrence_rule: WEEKLY });
+      const master = await createHistoricalNullCalendarCopy(google, { recurrence_rule: WEEKLY });
       const moved = eventRepo.createException(master.id, {
         user_id: USER,
         title: 'Planning (moved)',
@@ -458,9 +461,9 @@ describe('Google deletions reach the bot (#844)', () => {
   describe('paged deltas', () => {
     test('a deletion on the last page is applied and the token moves only after every page', async () => {
       const google = makeGoogle(1);
-      const first = await createAndPush(google);
-      const second = await createAndPush(google, { start_at: '2026-06-03T10:00:00Z' });
-      const third = await createAndPush(google, { start_at: '2026-06-04T10:00:00Z' });
+      const first = await createHistoricalNullCalendarCopy(google);
+      const second = await createHistoricalNullCalendarCopy(google, { start_at: '2026-06-03T10:00:00Z' });
+      const third = await createHistoricalNullCalendarCopy(google, { start_at: '2026-06-04T10:00:00Z' });
       await connect(google);
       const tokenBefore = storedToken(PRIMARY);
 
@@ -474,8 +477,8 @@ describe('Google deletions reach the bot (#844)', () => {
 
     test('a failure on a later page keeps the old token and the retry finishes the delta', async () => {
       const google = makeGoogle(1);
-      const first = await createAndPush(google);
-      const second = await createAndPush(google, { start_at: '2026-06-03T10:00:00Z' });
+      const first = await createHistoricalNullCalendarCopy(google);
+      const second = await createHistoricalNullCalendarCopy(google, { start_at: '2026-06-03T10:00:00Z' });
       await connect(google);
       const tokenBefore = storedToken(PRIMARY);
       google.deleteInGoogle(first.google_event_id!);
@@ -499,7 +502,7 @@ describe('Google deletions reach the bot (#844)', () => {
   describe('token and access failures are surfaced', () => {
     test('a revoked grant propagates, deletes nothing and keeps the sync token', async () => {
       const google = makeGoogle();
-      const pushed = await createAndPush(google);
+      const pushed = await createHistoricalNullCalendarCopy(google);
       await connect(google);
       const tokenBefore = storedToken(PRIMARY);
       google.deleteInGoogle(pushed.google_event_id!);
@@ -516,7 +519,7 @@ describe('Google deletions reach the bot (#844)', () => {
 
     test('a calendar that is no longer shared (404) propagates and removes nothing', async () => {
       const google = makeGoogle();
-      const pushed = await createAndPush(google);
+      const pushed = await createHistoricalNullCalendarCopy(google);
       await connect(google);
       google.failListAt('', Object.assign(new Error('Not Found'), { code: 404 }));
 
@@ -529,8 +532,8 @@ describe('Google deletions reach the bot (#844)', () => {
   describe('a stale sync token (410 Gone)', () => {
     test('deletions missed before the reset are removed by the full read that follows', async () => {
       const google = makeGoogle();
-      const gone = await createAndPush(google);
-      const kept = await createAndPush(google, { start_at: '2026-06-03T10:00:00Z' });
+      const gone = await createHistoricalNullCalendarCopy(google);
+      const kept = await createHistoricalNullCalendarCopy(google, { start_at: '2026-06-03T10:00:00Z' });
       google.createInGoogle('mine', 'Dentist', '2026-06-04T09:00:00Z');
       google.createInGoogle('mine-gone', 'Lunch', '2026-06-05T09:00:00Z');
       await connect(google);
@@ -554,7 +557,7 @@ describe('Google deletions reach the bot (#844)', () => {
 
     test('an edit waiting to be pushed survives the reset', async () => {
       const google = makeGoogle();
-      const pending = await createAndPush(google);
+      const pending = await createHistoricalNullCalendarCopy(google);
       await connect(google);
       eventRepo.updateSyncFields(pending.id, { sync_status: 'pending_push' });
       google.deleteInGoogle(pending.google_event_id!);
@@ -567,8 +570,8 @@ describe('Google deletions reach the bot (#844)', () => {
 
     test('a repair that fails keeps the old token, so the next pull repeats it', async () => {
       const google = makeGoogle();
-      const gone = await createAndPush(google);
-      await createAndPush(google, { start_at: '2026-06-03T10:00:00Z' });
+      const gone = await createHistoricalNullCalendarCopy(google);
+      await createHistoricalNullCalendarCopy(google, { start_at: '2026-06-03T10:00:00Z' });
       await connect(google);
       const tokenBefore = storedToken(PRIMARY);
       google.deleteInGoogle(gone.google_event_id!);
@@ -591,8 +594,8 @@ describe('Google deletions reach the bot (#844)', () => {
   describe('reconcile on start', () => {
     test('removes events whose Google copy is gone and keeps the live ones', async () => {
       const google = makeGoogle();
-      const gone = await createAndPush(google);
-      const kept = await createAndPush(google, { start_at: '2026-06-03T10:00:00Z' });
+      const gone = await createHistoricalNullCalendarCopy(google);
+      const kept = await createHistoricalNullCalendarCopy(google, { start_at: '2026-06-03T10:00:00Z' });
       await connect(google);
       // The deletion was missed (the bug this fixes): the delta that carried it is no longer available.
       google.deleteInGoogle(gone.google_event_id!);
@@ -610,8 +613,8 @@ describe('Google deletions reach the bot (#844)', () => {
 
     test('never messages invitees about a deletion of unknown age', async () => {
       const google = makeGoogle();
-      const gone = await createAndPush(google, { start_at: '2999-01-01T10:00:00Z' });
-      await createAndPush(google, { start_at: '2999-01-02T10:00:00Z' });
+      const gone = await createHistoricalNullCalendarCopy(google, { start_at: '2999-01-01T10:00:00Z' });
+      await createHistoricalNullCalendarCopy(google, { start_at: '2999-01-02T10:00:00Z' });
       await connect(google);
       google.deleteInGoogle(gone.google_event_id!);
 
@@ -622,7 +625,7 @@ describe('Google deletions reach the bot (#844)', () => {
 
     test('keeps an event whose push finished while the list was being read', async () => {
       const google = makeGoogle();
-      const fresh = await createAndPush(google);
+      const fresh = await createHistoricalNullCalendarCopy(google);
       // Google's list was taken before this push landed: its copy is missing from the list.
       google.events.delete(fresh.google_event_id!);
       eventRepo.updateSyncFields(fresh.id, { last_synced_at: new Date(Date.now() + 60_000).toISOString() });
@@ -635,7 +638,7 @@ describe('Google deletions reach the bot (#844)', () => {
 
     test('keeps an event with a local edit still waiting to be pushed', async () => {
       const google = makeGoogle();
-      const pending = await createAndPush(google);
+      const pending = await createHistoricalNullCalendarCopy(google);
       eventRepo.updateSyncFields(pending.id, { sync_status: 'pending_push' });
       google.events.delete(pending.google_event_id!);
 
@@ -647,9 +650,9 @@ describe('Google deletions reach the bot (#844)', () => {
 
     test('refuses to empty a calendar when Google lists nothing', async () => {
       const google = makeGoogle();
-      const a = await createAndPush(google);
-      const b = await createAndPush(google, { start_at: '2026-06-03T10:00:00Z' });
-      const c = await createAndPush(google, { start_at: '2026-06-04T10:00:00Z' });
+      const a = await createHistoricalNullCalendarCopy(google);
+      const b = await createHistoricalNullCalendarCopy(google, { start_at: '2026-06-03T10:00:00Z' });
+      const c = await createHistoricalNullCalendarCopy(google, { start_at: '2026-06-04T10:00:00Z' });
       google.events.clear();
 
       const result = await service.reconcileDeletions(google.api, USER, PRIMARY);
@@ -665,7 +668,9 @@ describe('Google deletions reach the bot (#844)', () => {
       const google = makeGoogle();
       const ids: number[] = [];
       for (let day = 1; day <= 14; day++) {
-        const pushed = await createAndPush(google, { start_at: `2026-06-${String(day).padStart(2, '0')}T10:00:00Z` });
+        const pushed = await createHistoricalNullCalendarCopy(google, {
+          start_at: `2026-06-${String(day).padStart(2, '0')}T10:00:00Z`,
+        });
         ids.push(pushed.id);
       }
       // Twelve of fourteen vanish from the list: more than the guard allows.
@@ -679,7 +684,7 @@ describe('Google deletions reach the bot (#844)', () => {
 
     test('a failure while listing removes nothing and propagates', async () => {
       const google = makeGoogle();
-      const pushed = await createAndPush(google);
+      const pushed = await createHistoricalNullCalendarCopy(google);
       google.failListAt('', Object.assign(new Error('Forbidden'), { code: 403 }));
 
       await expect(service.reconcileDeletions(google.api, USER, PRIMARY)).rejects.toThrow('Forbidden');
@@ -691,7 +696,7 @@ describe('Google deletions reach the bot (#844)', () => {
   describe('invitees', () => {
     test('a live deletion of an upcoming event keeps the delete semantics of the bot: invitees are told', async () => {
       const google = makeGoogle();
-      const pushed = await createAndPush(google, { start_at: '2999-01-01T10:00:00Z' });
+      const pushed = await createHistoricalNullCalendarCopy(google, { start_at: '2999-01-01T10:00:00Z' });
       await connect(google);
 
       google.deleteInGoogle(pushed.google_event_id!);
@@ -702,7 +707,7 @@ describe('Google deletions reach the bot (#844)', () => {
 
     test('a deletion of an event that is over does not message anyone', async () => {
       const google = makeGoogle();
-      const pushed = await createAndPush(google);
+      const pushed = await createHistoricalNullCalendarCopy(google);
       await connect(google);
 
       google.deleteInGoogle(pushed.google_event_id!);
@@ -715,7 +720,7 @@ describe('Google deletions reach the bot (#844)', () => {
   describe('counters', () => {
     test('every pull logs its pages, items and what it applied', async () => {
       const google = makeGoogle();
-      const pushed = await createAndPush(google);
+      const pushed = await createHistoricalNullCalendarCopy(google);
       await connect(google);
       google.deleteInGoogle(pushed.google_event_id!);
 
@@ -777,7 +782,7 @@ describe('Google deletions reach the bot (#844)', () => {
 
     test('an exception row that carries the occurrence id stays as the cancelled occurrence', async () => {
       const google = makeGoogle();
-      const master = await createAndPush(google, { recurrence_rule: 'RRULE:FREQ=WEEKLY;COUNT=6' });
+      const master = await createHistoricalNullCalendarCopy(google, { recurrence_rule: 'RRULE:FREQ=WEEKLY;COUNT=6' });
       const exception = eventRepo.createException(master.id, {
         user_id: USER,
         title: 'Planning (moved)',
@@ -800,7 +805,7 @@ describe('Google deletions reach the bot (#844)', () => {
 
     test('a deleted occurrence of a daily all-day series in a negative-offset zone is the day written', async () => {
       const google = makeGoogle();
-      const master = await createAndPush(google, {
+      const master = await createHistoricalNullCalendarCopy(google, {
         recurrence_rule: 'RRULE:FREQ=DAILY;COUNT=10',
         start_at: '2026-06-02T00:00:00Z',
         all_day: true,
@@ -820,7 +825,7 @@ describe('Google deletions reach the bot (#844)', () => {
       ['stored as local midnight (UTC+2)', '2026-06-01T22:00:00Z', '2026-06-08T22:00:00.000Z'],
     ])('a deleted occurrence of an all-day series %s is cancelled on the right day', async (_label, start, cancelled) => {
       const google = makeGoogle();
-      const master = await createAndPush(google, {
+      const master = await createHistoricalNullCalendarCopy(google, {
         recurrence_rule: 'RRULE:FREQ=WEEKLY;COUNT=6',
         start_at: start,
         all_day: true,
@@ -920,8 +925,8 @@ describe('Google deletions reach the bot (#844)', () => {
   describe('reconcile guards', () => {
     test('refuses a read that lists nothing even for two events', async () => {
       const google = makeGoogle();
-      const a = await createAndPush(google);
-      const b = await createAndPush(google, { start_at: '2026-06-03T10:00:00Z' });
+      const a = await createHistoricalNullCalendarCopy(google);
+      const b = await createHistoricalNullCalendarCopy(google, { start_at: '2026-06-03T10:00:00Z' });
       google.events.clear();
 
       const result = await service.reconcileDeletions(google.api, USER, PRIMARY);
@@ -933,11 +938,11 @@ describe('Google deletions reach the bot (#844)', () => {
 
     test('an edit made while earlier removals are still being announced is not lost', async () => {
       const google = makeGoogle();
-      const first = await createAndPush(google);
-      const second = await createAndPush(google, { start_at: '2026-06-03T10:00:00Z' });
-      await createAndPush(google, { start_at: '2026-06-04T10:00:00Z' });
-      await createAndPush(google, { start_at: '2026-06-05T10:00:00Z' });
-      await createAndPush(google, { start_at: '2026-06-06T10:00:00Z' });
+      const first = await createHistoricalNullCalendarCopy(google);
+      const second = await createHistoricalNullCalendarCopy(google, { start_at: '2026-06-03T10:00:00Z' });
+      await createHistoricalNullCalendarCopy(google, { start_at: '2026-06-04T10:00:00Z' });
+      await createHistoricalNullCalendarCopy(google, { start_at: '2026-06-05T10:00:00Z' });
+      await createHistoricalNullCalendarCopy(google, { start_at: '2026-06-06T10:00:00Z' });
       google.events.delete(first.google_event_id!);
       google.events.delete(second.google_event_id!);
       // The user edits the second event in the bot while the first removal is announced.
@@ -952,11 +957,11 @@ describe('Google deletions reach the bot (#844)', () => {
 
     test('a push that completed while earlier removals were announced keeps its event', async () => {
       const google = makeGoogle();
-      const first = await createAndPush(google);
-      const second = await createAndPush(google, { start_at: '2026-06-03T10:00:00Z' });
-      await createAndPush(google, { start_at: '2026-06-04T10:00:00Z' });
-      await createAndPush(google, { start_at: '2026-06-05T10:00:00Z' });
-      await createAndPush(google, { start_at: '2026-06-06T10:00:00Z' });
+      const first = await createHistoricalNullCalendarCopy(google);
+      const second = await createHistoricalNullCalendarCopy(google, { start_at: '2026-06-03T10:00:00Z' });
+      await createHistoricalNullCalendarCopy(google, { start_at: '2026-06-04T10:00:00Z' });
+      await createHistoricalNullCalendarCopy(google, { start_at: '2026-06-05T10:00:00Z' });
+      await createHistoricalNullCalendarCopy(google, { start_at: '2026-06-06T10:00:00Z' });
       google.events.delete(first.google_event_id!);
       google.events.delete(second.google_event_id!);
       notifierCalls.duringNotify = () =>
@@ -971,11 +976,11 @@ describe('Google deletions reach the bot (#844)', () => {
 
     test('an event linked to another Google event meanwhile is not removed for the old one', async () => {
       const google = makeGoogle();
-      const first = await createAndPush(google);
-      const second = await createAndPush(google, { start_at: '2026-06-03T10:00:00Z' });
-      await createAndPush(google, { start_at: '2026-06-04T10:00:00Z' });
-      await createAndPush(google, { start_at: '2026-06-05T10:00:00Z' });
-      await createAndPush(google, { start_at: '2026-06-06T10:00:00Z' });
+      const first = await createHistoricalNullCalendarCopy(google);
+      const second = await createHistoricalNullCalendarCopy(google, { start_at: '2026-06-03T10:00:00Z' });
+      await createHistoricalNullCalendarCopy(google, { start_at: '2026-06-04T10:00:00Z' });
+      await createHistoricalNullCalendarCopy(google, { start_at: '2026-06-05T10:00:00Z' });
+      await createHistoricalNullCalendarCopy(google, { start_at: '2026-06-06T10:00:00Z' });
       google.events.delete(first.google_event_id!);
       google.events.delete(second.google_event_id!);
       // The push of the second event found its copy gone and recreated it under a new id.
@@ -989,7 +994,7 @@ describe('Google deletions reach the bot (#844)', () => {
 
     test('a first full read after connecting removes nothing, even for an event Google does not list', async () => {
       const google = makeGoogle();
-      const pushed = await createAndPush(google);
+      const pushed = await createHistoricalNullCalendarCopy(google);
       google.events.delete(pushed.google_event_id!);
       google.createInGoogle('other', 'Other', '2026-06-08T10:00:00Z');
 
@@ -1002,7 +1007,7 @@ describe('Google deletions reach the bot (#844)', () => {
   describe('removal that fails', () => {
     test('is never announced, and the retry announces it once', async () => {
       const google = makeGoogle();
-      const pushed = await createAndPush(google, { start_at: '2999-01-01T10:00:00Z' });
+      const pushed = await createHistoricalNullCalendarCopy(google, { start_at: '2999-01-01T10:00:00Z' });
       await connect(google);
       google.deleteInGoogle(pushed.google_event_id!);
       const logSync = spyOn(syncRepo, 'logSync').mockImplementationOnce(() => {

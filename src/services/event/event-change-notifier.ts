@@ -25,6 +25,12 @@ export interface ChangeNotifierOptions {
   source?: ChangeSource;
 }
 
+/** Scheduling responsibility only; neither queue acceptance nor external completion is implied. */
+export interface GoogleDeleteDispatch {
+  owner?: 'caller' | 'notifier';
+  participants?: 'caller' | 'notifier';
+}
+
 /** Google targets captured at the initiating operation, before any asynchronous fan-out. */
 export interface EventDeletionContext {
   readonly eventId: number;
@@ -196,7 +202,7 @@ export class EventChangeNotifier {
       eventId: event.id,
       action: 'delete',
       ...(event.google_event_id
-        ? { googleEventId: event.google_event_id, calendarId: event.google_calendar_id ?? 'primary' }
+        ? { googleEventId: event.google_event_id, calendarId: event.google_calendar_id ?? undefined }
         : {}),
     });
     const participantPushes = new Map(
@@ -227,13 +233,19 @@ export class EventChangeNotifier {
    * returned while the caller awaited enqueue; learn its ID only within the original binding.
    * Never mutate the context or jobs already queued by the initiating caller.
    */
-  refreshDeletionContext(event: CalendarEvent, original: EventDeletionContext): EventDeletionContext {
+  refreshDeletionContext(
+    event: CalendarEvent,
+    original: EventDeletionContext,
+    dispatch: GoogleDeleteDispatch = {},
+  ): EventDeletionContext {
     if (original.eventId !== event.id || original.ownerId !== event.user_id) {
       throw new Error('Deletion context belongs to a different event or owner');
     }
     const { copies, participantPushes } = this.refreshParticipantDeletionTargets(event, original);
     const ownerPush = this.refreshOwnerDeletionTarget(event, original);
-    return { ...original, copies, participantPushes, ownerPush };
+    const refreshed = { ...original, copies, participantPushes, ownerPush };
+    this.retainTargetsLearnedAfterCallerEnqueue(original, refreshed, dispatch);
+    return refreshed;
   }
 
   private refreshParticipantDeletionTargets(event: CalendarEvent, original: EventDeletionContext) {
@@ -290,20 +302,20 @@ export class EventChangeNotifier {
       const sameSavedTarget =
         ownerPush?.connectionGeneration === current.google_connection_generation &&
         ownerPush?.googleEventId === current.google_event_id &&
-        ownerPush?.calendarId === (current.google_calendar_id ?? 'primary');
+        ownerPush?.calendarId === (current.google_calendar_id ?? undefined);
       if (!sameSavedTarget && ownerPush && this.isFirstOwnerCreateAcknowledgement(before, current, ownerPush)) {
         // The only binding change is the first null -> ID acknowledgement (migration 072).
         ownerPush = {
           ...ownerPush,
           googleEventId: current.google_event_id,
-          calendarId: current.google_calendar_id ?? 'primary',
+          calendarId: current.google_calendar_id ?? undefined,
         };
       } else if (!sameSavedTarget) {
         this.retainChangedDeletionTarget(
           event.id,
           event.user_id,
           current.google_event_id,
-          current.google_calendar_id ?? 'primary',
+          current.google_calendar_id,
           current.google_connection_generation,
           ownerPush?.connectionGeneration ?? null,
           'owner',
@@ -326,7 +338,7 @@ export class EventChangeNotifier {
       before.user_id === current.user_id &&
       before.google_connection_generation === current.google_connection_generation &&
       push.connectionGeneration === current.google_connection_generation &&
-      before.google_calendar_id === current.google_calendar_id &&
+      (before.google_calendar_id ?? 'primary') === current.google_calendar_id &&
       current.google_binding_generation === before.google_binding_generation + 1
     );
   }
@@ -335,7 +347,7 @@ export class EventChangeNotifier {
     eventId: number,
     userId: number,
     googleEventId: string,
-    calendarId: string,
+    calendarId: string | null,
     connectionGeneration: number | null,
     originalConnectionGeneration: number | null,
     targetKind: 'owner' | 'participant',
@@ -361,6 +373,50 @@ export class EventChangeNotifier {
     });
   }
 
+  private retainTargetsLearnedAfterCallerEnqueue(
+    original: EventDeletionContext,
+    refreshed: EventDeletionContext,
+    dispatch: GoogleDeleteDispatch,
+  ): void {
+    if (dispatch.owner === 'caller') {
+      this.retainLearnedDeletionTarget(original.ownerPush, refreshed.ownerPush, 'owner');
+    }
+    if (dispatch.participants !== 'caller') return;
+    for (const [userId, target] of refreshed.participantPushes) {
+      this.retainLearnedDeletionTarget(original.participantPushes.get(userId), target, 'participant');
+    }
+  }
+
+  private retainLearnedDeletionTarget(
+    original: EventDeletionContext['ownerPush'] | undefined,
+    learned: EventDeletionContext['ownerPush'],
+    targetKind: 'owner' | 'participant',
+  ): void {
+    if (!learned?.googleEventId || learned === original) return;
+    // The original job is immutable and has already been enqueued. Keep this later
+    // binding observation as reconciliation evidence; it is not an acknowledgement receipt
+    // and does not add a second delete or authorize manual replay.
+    this.deps.syncRepo.logSync({
+      user_id: learned.userId,
+      event_id: learned.eventId,
+      google_event_id: learned.googleEventId,
+      direction: 'push',
+      action: 'delete',
+      details: JSON.stringify({
+        kind: 'google_push_ack',
+        version: 1,
+        outcome: 'delete_not_attempted',
+        requiresReconciliation: true,
+        targetKind,
+        connectionGeneration: learned.connectionGeneration,
+        calendarId: learned.calendarId ?? null,
+        originalGoogleEventId: original?.googleEventId ?? null,
+        originalCalendarId: original?.calendarId ?? null,
+        targetProvenance: 'observed_after_caller_enqueue',
+      }),
+    });
+  }
+
   /**
    * `notifyParticipants: false` keeps every side effect of the delete (invitation cards, the
    * participants' Google copies, the sync rows) but sends no new message to the participants: a
@@ -377,8 +433,9 @@ export class EventChangeNotifier {
     notifyParticipants?: boolean;
     committed?: Promise<void>;
     deletionContext?: EventDeletionContext;
+    googleDeleteDispatch?: GoogleDeleteDispatch;
   }): Promise<void> {
-    const { event, source, notifyParticipants = true, committed } = params;
+    const { event, source, notifyParticipants = true, committed, googleDeleteDispatch } = params;
     if (event.owner_type !== 'user') return;
 
     const participants = this.deps.participantRepo.getByEvent(event.id);
@@ -419,13 +476,13 @@ export class EventChangeNotifier {
 
     // Targets belong to the captured deletion, including mappings removed before this continuation.
     for (const [userId, push] of participantPushes) {
-      if (!push) continue;
+      if (!push || googleDeleteDispatch?.participants === 'caller') continue;
       await this.deps.syncQueue.add(push.type, push).catch((err) => {
         logger.error({ err, userId, eventId: event.id }, 'Failed to enqueue participant GCal delete');
       });
     }
 
-    if (source === 'bot' && ownerPush) {
+    if (source === 'bot' && ownerPush && googleDeleteDispatch?.owner !== 'caller') {
       await this.deps.syncQueue.add(ownerPush.type, ownerPush).catch((err) => {
         logger.error({ err, eventId: event.id }, 'Failed to enqueue organizer GCal delete');
       });

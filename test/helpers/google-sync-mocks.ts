@@ -1,3 +1,4 @@
+import { mock } from 'bun:test';
 import { Job, type JobsOptions, type MinimalQueue, type Queue } from 'bullmq';
 import type { GoogleCalendarApi } from '../../src/services/google/calendar-api.ts';
 import type { GoogleSyncJobData } from '../../src/services/google/sync-queue.ts';
@@ -31,4 +32,10 @@ export function makeGoogleJob(
   name: string = data.type,
 ): Job<GoogleSyncJobData> {
   return new Job<GoogleSyncJobData>(makeJobQueue(), name, data, options, id);
+}
+
+export function makeQueueAdd() {
+  return mock(async (name: string, data: GoogleSyncJobData, options?: JobsOptions) =>
+    makeGoogleJob(data, options, options?.jobId, name),
+  );
 }

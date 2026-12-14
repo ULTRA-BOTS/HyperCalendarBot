@@ -97,7 +97,7 @@ describe('Google push revision storage', () => {
   test('the receipt and confirmed link roll back together if receipt persistence fails', () => {
     const snapshot = pushes.findPending(id, USER)!;
     expect(() =>
-      pushes.acknowledge(snapshot, { id: 'synthetic-copy' }, () => {
+      pushes.acknowledge(snapshot, { id: 'synthetic-copy', calendarId: 'primary' }, () => {
         throw new Error('synthetic receipt disk failure');
       }),
     ).toThrow('synthetic receipt disk failure');
@@ -185,7 +185,7 @@ describe('Google push revision storage', () => {
   test('unresolved late-success evidence survives ordinary sync-log retention', () => {
     const snapshot = pushes.findPending(id, USER)!;
     events.remove(id, USER);
-    pushes.acknowledge(snapshot, { id: 'synthetic-copy' }, (acknowledgement) => {
+    pushes.acknowledge(snapshot, { id: 'synthetic-copy', calendarId: 'primary' }, (acknowledgement) => {
       sync.logSync({
         user_id: USER,
         event_id: id,
