@@ -76,3 +76,9 @@ Meaningful regression cases run in the established CI or authorized RunPod only;
 ## Explicit remaining architecture work
 
 #274 owns durable operation IDs, atomic mutation/result/outbox writes, bounded leases, replay and restart cut points. #233 still owns final auth-persistence attempt ownership and the full reconnect lifecycle. Process-local account serialization is not a durable cross-process lock. This change does not finish strict sender policy, durable Telegram unknown-outcome resolution, Google OAuth attempt ownership or the entire architecture umbrella. No acceptance criterion closes merely because the source has been integrated.
+
+## Follow-up from the candidate 5 source review
+
+The model receives the tool's output or error and `agentHint`; internal invitation effect labels are not part of that message. Delivery guidance therefore uses those visible facts, including the recorded picker continuation, without giving the word `failed` a global meaning across different receipt contracts. The not-started reminder path now supplies its explicit no-sent/no-queued hint. A CI-only English/Russian boundary fixture runs the real resend handler, serializes the result with `toolResultContent`, and checks the rendered instruction against the actual visible evidence. It also verifies that the invitation stays pending, no message starts and the write ledger stays not applied.
+
+The prior native board completed with this finding; its successful process exit was not source approval. The correction needs its own normal static and source-review gates, followed by exact-head hosted CI and the already required normal integration of released dependencies. No test was executed while authoring this change. The additional structural and reminder-history follow-ups remain separate; this narrow change does not complete #233 or #274.

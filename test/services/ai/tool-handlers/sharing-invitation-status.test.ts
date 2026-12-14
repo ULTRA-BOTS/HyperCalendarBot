@@ -1,8 +1,11 @@
 // sharing tool handlers: resend_invitation and get_invitation_status.
 import { beforeEach, describe, expect, mock, test } from 'bun:test';
+import { t } from '../../../../src/config/constants.ts';
 import { GroupChatRepository } from '../../../../src/database/repositories/group-chat.repository.ts';
 import { GroupMemberRepository } from '../../../../src/database/repositories/group-member.repository.ts';
 import { ParticipantRepository } from '../../../../src/database/repositories/participant.repository.ts';
+import { toolResultContent } from '../../../../src/services/ai/agent/tool-call-key.ts';
+import { buildSystemPrompt } from '../../../../src/services/ai/system-prompt.ts';
 import { WRITE_TOOLS } from '../../../../src/services/ai/tool-executor.ts';
 import {
   handleGetInvitationStatus,
@@ -180,7 +183,10 @@ describe('sharing tool handlers', () => {
       expect(invitationRepo.findById(invitation.id)?.status).toBe('pending');
     });
 
-    test('sender without sendInvitation capability → known not-applied, never an uncertain send', async () => {
+    test.each([
+      'en',
+      'ru',
+    ] as const)('not-started reminder reaches the model as visible facts and guidance (%s)', async (language) => {
       const event = eventService.createEvent({
         user_id: USER_ID,
         title: 'No Capability Resend',
@@ -188,21 +194,35 @@ describe('sharing tool handlers', () => {
         timezone: 'UTC',
       });
       const inv = invitationRepo.create({ event_id: event.id, inviter_id: USER_ID, invitee_id: OTHER_USER_ID });
-      // The existing invitation remains, but this invocation starts no transport.
-      const ctx = makeCtx({
-        sender: {
-          sendMessage: async () => ({ message_id: 1 }),
-          editMessageText: async () => {},
-        },
-      });
+      const sendMessage = mock(async () => ({ message_id: 1 }));
+      const ctx = makeCtx({ sender: { sendMessage, editMessageText: async () => {} } });
+      ctx.user.language = language;
+      const notStarted = t(language).writeOutcomes.invitationReminderNotAttempted;
       const result = await handleResendInvitation(ctx, { invitation_id: inv.id });
       expect(result).toMatchObject({ success: false, mutationState: 'not_applied' });
-      expect(result.error).toContain('delivery did not start');
+      expect(result.error).toBe(notStarted);
       expect(result.effect).toEqual({ kind: 'invitation', delivery: 'not_attempted' });
+
+      // The actual model boundary omits effect. It must retain both the localized fact
+      // and the no-sent/no-queued instruction, even on an unsuccessful tool result.
+      const visible = toolResultContent(result);
+      expect(visible).toContain(`Error: ${notStarted}`);
+      expect(visible).toContain('[AGENT: Reminder delivery never started. Do not claim it was sent or queued.]');
+      expect(visible).not.toContain('not_attempted');
+      const rule = buildSystemPrompt(ctx)
+        .split('\n')
+        .find((line) => line.startsWith('- DELIVERY LANGUAGE:'));
+      expect(rule).toContain('output/error text and [AGENT: ...] hints');
+      expect(rule).not.toContain('failed means');
+      expect(rule).not.toContain('not_attempted means');
+      expect(rule).toContain('do not describe it as queued or sent');
+      expect(rule).toContain('never proves a new invitation was created');
+
       const ledger = new WriteOutcomes(WRITE_TOOLS);
       ledger.record('resend_invitation', { invitation_id: inv.id }, { ...result, disposition: 'failed' });
-      expect(ledger.finalNotice(receiptView(ctx))).toContain('Reminder delivery did not start.');
-      expect(ledger.finalNotice(receiptView(ctx))).not.toContain('Invitation created');
+      expect(ledger.finalNotice(receiptView(ctx))).toContain(notStarted);
+      expect(ledger.mayHaveMutated).toBe(false);
+      expect(sendMessage).not.toHaveBeenCalled();
       expect(invitationRepo.findById(inv.id)?.status).toBe('pending');
     });
   });

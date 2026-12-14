@@ -552,6 +552,7 @@ export async function handleResendInvitation(
       success: false,
       mutationState: 'not_applied',
       effect: { kind: 'invitation', delivery: 'not_attempted' },
+      agentHint: RESEND_DELIVERY_HINTS.not_attempted,
       error: t(ctx.user.language).writeOutcomes.invitationReminderNotAttempted,
     };
   }
