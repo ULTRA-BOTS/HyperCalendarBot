@@ -210,7 +210,8 @@ describe('private group creation preview live visibility', () => {
       }
       throw new Error('Synthetic rebuild renderer failure');
     });
-    await queueCreated(createGroupEvent('Old private group PNG must stay private'));
+    createGroupEvent('Old private group PNG must stay private');
+    await queueCreated(createOwnPrivateEvent('Still visible private creation after group leave'));
     await started.promise;
     const pending = pendingDelivery();
     leaveGroup();
@@ -221,6 +222,32 @@ describe('private group creation preview live visibility', () => {
     expect(sendPhoto).not.toHaveBeenCalled();
     expect(sendDocument).not.toHaveBeenCalled();
     expect(pinMessage).not.toHaveBeenCalled();
+    expect(deliveryState(fixture.db, pending.id)).toBe('failed');
+  });
+
+  test('does not render or pin an empty rebuild after the created group occurrence becomes hidden', async () => {
+    const first = renderGate();
+    const started = Promise.withResolvers<void>();
+    let calls = 0;
+    const delivery = installDelivery(async () => {
+      calls++;
+      if (calls === 1) {
+        started.resolve();
+        return first.promise;
+      }
+      return png(1081, 800);
+    });
+    await queueCreated(createGroupEvent('Created event hidden after group leave'));
+    await started.promise;
+    const pending = pendingDelivery();
+    leaveGroup();
+    delivery.eventsChanged(fixture.ctx.user.telegram_id);
+    first.resolve(png());
+    await delivery.whenIdle();
+    expect(sendPhoto).not.toHaveBeenCalled();
+    expect(sendDocument).not.toHaveBeenCalled();
+    expect(pinMessage).not.toHaveBeenCalled();
+    expect(calls).toBe(1);
     expect(deliveryState(fixture.db, pending.id)).toBe('failed');
   });
 
@@ -393,6 +420,65 @@ async function pendingMixedPersonal(kind: SharedAccessKind, rebuild: boolean) {
 }
 
 describe('mixed personal creation preview live visibility', () => {
+  test.each([
+    'group',
+    'invitation',
+  ] as const)('rebuilds a personal week after invalidation by the writer of an included %s event', async (kind) => {
+    const first = renderGate();
+    const started = Promise.withResolvers<void>();
+    let calls = 0;
+    const delivery = installDelivery(async () => {
+      calls++;
+      if (calls === 1) {
+        started.resolve();
+        return first.promise;
+      }
+      return png(1081, 800);
+    });
+    fixture.ctx.userRepo!.create({ telegram_id: 456, timezone: 'UTC' });
+    const foreign = fixture.ctx.eventService.createEvent({
+      user_id: 456,
+      ...(kind === 'group' ? { owner_type: 'group' as const, group_id: GROUP_ID } : {}),
+      title: 'Moved event from another calendar writer',
+      start_at: '2026-11-19T13:00:00Z',
+      end_at: '2026-11-19T14:00:00Z',
+      timezone: 'UTC',
+    });
+    if (kind === 'invitation') {
+      new ParticipantRepository(fixture.db).add(foreign.id, fixture.ctx.user.telegram_id, 'accepted');
+    }
+    const created = createOwnPrivateEvent('Highlighted personal creation');
+    await queueCreated(created);
+    await started.promise;
+    const firstJob = jobs[0];
+    if (firstJob?.type !== 'weekly-overview') throw new Error('Expected a personal weekly preview');
+    expect(firstJob.data.days.flatMap((day) => day.events).find((event) => event.id === foreign.id)).toMatchObject({
+      startMinutes: 13 * 60,
+    });
+    const changes = { start_at: '2026-11-19T16:00:00Z', end_at: '2026-11-19T17:00:00Z' };
+    const updated =
+      kind === 'group'
+        ? fixture.ctx.eventService.updateEventForGroup(foreign.id, GROUP_ID, changes)
+        : fixture.ctx.eventService.updateEvent(foreign.id, 456, changes);
+    expect(updated?.user_id).toBe(456);
+    delivery.eventsChanged(456);
+    first.resolve(png());
+    await delivery.whenIdle();
+    expect(calls).toBe(2);
+    const rebuilt = jobs[1];
+    if (rebuilt?.type !== 'weekly-overview') throw new Error('Expected an updated personal weekly preview');
+    const events = rebuilt.data.days.flatMap((day) => day.events);
+    expect(events.find((event) => event.id === foreign.id)).toMatchObject({
+      startMinutes: 16 * 60,
+      isHighlighted: false,
+    });
+    expect(events.filter((event) => event.isHighlighted).map((event) => event.id)).toEqual([created.id]);
+    expect(sendPhoto).toHaveBeenCalledTimes(1);
+    expect(sendDocument).not.toHaveBeenCalled();
+    expect(pinMessage).toHaveBeenCalledTimes(1);
+    expect(pinMessage.mock.calls[0]?.[1]).toBe(2);
+  });
+
   const liveCases: Array<{ kind: SharedAccessKind; name: string; width: number; height: number }> = [
     { kind: 'group', name: 'photo after group leave', width: 1080, height: 800 },
     { kind: 'invitation', name: 'document after attendance revocation', width: 1080, height: 9000 },

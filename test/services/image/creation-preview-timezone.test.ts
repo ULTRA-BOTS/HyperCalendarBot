@@ -167,6 +167,31 @@ test.each([
   expectNoPreview(h);
 });
 
+test.each([0, 1])('the timezone hint counts only the %i destination events still saved at flush', async (remaining) => {
+  const h = setup('en');
+  const removed = groupEvent(GROUP_ID, 'Created and deleted in the same turn');
+  recordCreationPreview(h.ctx, removed);
+  expect(h.ctx.eventService.deleteEventForGroup(removed.id, GROUP_ID)).toBe(true);
+  expect(h.ctx.eventService.getEventForGroup(removed.id, GROUP_ID)).toBeNull();
+  if (remaining) recordCreationPreview(h.ctx, groupEvent(GROUP_ID, 'Still saved group event'));
+  await flushCreationPreviews(h.ctx);
+  await flushCreationPreviews(h.ctx);
+  await h.delivery.whenIdle();
+  expect(h.messages).toEqual(
+    remaining
+      ? [
+          [
+            GROUP_ID,
+            'Event saved. Set the group timezone in /settings to view the weekly overview.',
+            undefined,
+            TOPIC_ID,
+          ],
+        ]
+      : [],
+  );
+  expectNoPreview(h);
+});
+
 const missingImageInfraCases: { timezone: string | null; missing: 'delivery' | 'photo' }[] = [
   { timezone: null, missing: 'delivery' },
   { timezone: 'UTC', missing: 'delivery' },

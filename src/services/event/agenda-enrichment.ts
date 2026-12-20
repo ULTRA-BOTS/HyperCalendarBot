@@ -113,7 +113,11 @@ export function enrichAgendaEvents(
       ? copy
       : {
           ...copy,
-          displayMetadata: { invitationStatus, invitationSummary: invitationSummaryFor(roster, viewer.userId) },
+          displayMetadata: {
+            invitationStatus,
+            invitationSummary: invitationSummaryFor(roster, viewer.userId),
+            invitationSummaryScope: roster.group || roster.owner ? 'full' : 'self',
+          },
         };
   });
 }

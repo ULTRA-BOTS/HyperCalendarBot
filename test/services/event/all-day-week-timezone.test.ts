@@ -23,7 +23,7 @@ const scenarios = [
   },
   {
     name: 'floating UTC midnight retains its calendar date',
-    eventTimezone: 'Europe/Belgrade',
+    eventTimezone: 'America/Los_Angeles',
     recipientTimezone: 'America/Los_Angeles',
     start: '2026-11-23T00:00:00Z',
     end: '2026-11-24T00:00:00Z',

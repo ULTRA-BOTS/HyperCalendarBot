@@ -29,6 +29,15 @@ const STATUS_ICONS: Record<InvitationStatus, string> = {
 const LABELS = {
   ru: {
     invitation: 'Приглашённые',
+    personalStatus: 'Ваш статус',
+    personalStatuses: {
+      accepted: 'Принято',
+      pending: 'Ожидает ответа',
+      declined: 'Отклонено',
+      maybe: 'Возможно',
+      cancelled: 'Отменено',
+      expired: 'Истекло',
+    },
     location: 'Место',
     description: 'Описание',
     statuses: {
@@ -42,6 +51,15 @@ const LABELS = {
   },
   en: {
     invitation: 'Invitees',
+    personalStatus: 'Your status',
+    personalStatuses: {
+      accepted: 'Accepted',
+      pending: 'Pending',
+      declined: 'Declined',
+      maybe: 'Maybe',
+      cancelled: 'Cancelled',
+      expired: 'Expired',
+    },
     location: 'Location',
     description: 'Description',
     statuses: {
@@ -72,16 +90,25 @@ function invitationCounts(metadata: EventDisplayMetadata | undefined): Invitatio
 function details(event: EventDetailsInput, locale: string) {
   const labels = locale.toLowerCase().startsWith('ru') ? LABELS.ru : LABELS.en;
   const summary = invitationCounts(event.displayMetadata);
+  const selfOnly = event.displayMetadata?.invitationSummaryScope === 'self';
   const legacyText = cleanText(event.displayMetadata?.invitationStatus);
   let invitation = legacyText;
   if (summary !== undefined) {
     invitation = summary.length
-      ? legacyText || summary.map((entry) => `${labels.statuses[entry.status]}: ${entry.count}`).join(' · ')
+      ? legacyText ||
+        summary
+          .map((entry) =>
+            selfOnly
+              ? `${labels.personalStatus}: ${labels.personalStatuses[entry.status]}`
+              : `${labels.statuses[entry.status]}: ${entry.count}`,
+          )
+          .join(' · ')
       : '';
   }
   return {
     labels,
     summary,
+    selfOnly,
     invitation,
     location: cleanText(event.location),
     description: cleanText(event.description),
@@ -97,6 +124,7 @@ function chip(icon: string, label: string, count?: number): string {
 function invitationIndicators(info: ReturnType<typeof details>): string[] {
   if (info.summary === undefined) return info.invitation ? [chip('✉️', info.invitation)] : [];
   if (!info.summary.length) return [];
+  if (info.selfOnly) return info.summary.map((entry) => chip(STATUS_ICONS[entry.status], info.invitation));
   const total = info.summary.reduce((sum, entry) => sum + entry.count, 0);
   const safeTotal = Number.isSafeInteger(total) ? total : undefined;
   const totalLabel = safeTotal === undefined ? info.labels.invitation : `${info.labels.invitation}: ${safeTotal}`;
@@ -155,13 +183,18 @@ const countWidthCSS = Array.from({ length: 16 }, (_, index) => {
   return `@container event-card-details (max-width:${22 + digits * 9}px){.event-card-chip__count[data-digits="${digits}"]{display:none}}`;
 }).join('\n');
 
+const indicatorRowsCSS = Array.from({ length: 8 }, (_, index) => {
+  const height = (index + 2) * 20;
+  return `@container event-card-details (min-height:${height}px){.event-card-details__compact .event-card-indicators{height:${height}px;max-height:${height}px}}`;
+}).join('\n');
+
 export const eventDetailsCSS = `
 .event-card-details {
   flex: 1 1 0;
   min-height: 0;
   min-width: 0;
   overflow: hidden;
-  color: inherit;
+  color: var(--event-details-color, inherit);
   container-name: event-card-details;
   container-type: size;
 }
@@ -184,7 +217,7 @@ export const eventDetailsCSS = `
   max-height: 20px;
   line-height: 20px;
   overflow: hidden;
-  color: inherit;
+  color: var(--event-details-color, inherit);
 }
 .event-card-chip {
   display: inline-flex;
@@ -249,4 +282,5 @@ export const eventDetailsCSS = `
   .event-card-details__row { -webkit-line-clamp: var(--event-detail-roomy-lines, 9); }
 }
 ${countWidthCSS}
+${indicatorRowsCSS}
 `;

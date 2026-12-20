@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, expect, setSystemTime, spyOn, test } from 'bun:test';
+import { CalendarProposalRepository } from '../../../src/database/repositories/calendar-proposal.repository.ts';
 import { ImageDeliveryRepository } from '../../../src/database/repositories/image-delivery.repository.ts';
+import { SecretaryRepository } from '../../../src/database/repositories/secretary.repository.ts';
 import type { CalendarEvent } from '../../../src/database/types.ts';
 import { flushCreationPreviews, recordCreationPreview } from '../../../src/services/image/creation-preview.ts';
 import type { ImageDelivery } from '../../../src/services/image/image-delivery.ts';
@@ -16,6 +18,18 @@ beforeEach(() => {
   setSystemTime(new Date('2026-11-18T12:00:00Z'));
   fixture = createEventToolFixture();
   fixture.ctx.userRepo!.create({ telegram_id: 2, timezone: 'UTC' });
+  const secretaryRepo = new SecretaryRepository(fixture.db);
+  const relationship = secretaryRepo.upsert({
+    owner_id: 2,
+    secretary_id: fixture.ctx.user.telegram_id,
+    permission: 'write',
+  });
+  expect(secretaryRepo.updateStatus(relationship.id, 'active')).toBe(true);
+  fixture.ctx.secretary = {
+    secretaryRepo,
+    secretaryForLine: undefined,
+    calendarProposalRepo: new CalendarProposalRepository(fixture.db),
+  };
   delivery = undefined;
   gates.clear();
 });

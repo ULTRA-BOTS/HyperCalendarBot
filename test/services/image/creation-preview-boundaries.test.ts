@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, expect, setSystemTime, test } from 'bun:test';
 import { t } from '../../../src/config/constants.ts';
+import { CalendarProposalRepository } from '../../../src/database/repositories/calendar-proposal.repository.ts';
+import { SecretaryRepository } from '../../../src/database/repositories/secretary.repository.ts';
 import { handleRenderDayImage, handleRenderMonthImage } from '../../../src/services/ai/tool-handlers/render.ts';
 import { flushCreationPreviews, recordCreationPreview } from '../../../src/services/image/creation-preview.ts';
 import type { ImageRenderJob } from '../../../src/worker/image-render.queue.ts';
@@ -49,6 +51,7 @@ test.each([
     timezone: 'UTC',
   });
   recordCreationPreview(ctx, event);
+  ctx.messageText = `Show me ${date}`;
   const result = await handleRenderDayImage(ctx, { date });
   await ctx.imageDelivery!.whenIdle();
   expect(result.success).toBe(true);
@@ -110,6 +113,18 @@ test.each([
 test('the selected weekly pin target gets the available slot before another calendar in its batch', async () => {
   const { ctx } = fixture;
   ctx.userRepo!.create({ telegram_id: 2, timezone: 'UTC' });
+  const secretaryRepo = new SecretaryRepository(fixture.db);
+  const relationship = secretaryRepo.upsert({
+    owner_id: 2,
+    secretary_id: ctx.user.telegram_id,
+    permission: 'write',
+  });
+  expect(secretaryRepo.updateStatus(relationship.id, 'active')).toBe(true);
+  ctx.secretary = {
+    secretaryRepo,
+    secretaryForLine: undefined,
+    calendarProposalRepo: new CalendarProposalRepository(fixture.db),
+  };
   const own = ctx.eventService.createEvent({
     user_id: ctx.user.telegram_id,
     title: 'Own event',

@@ -291,9 +291,18 @@ function explicitDayReadClauses(text: string): string[] {
   });
 }
 
+/** Strip the attribution written by message.handler.ts; its names are not calendar commands. */
+function dayReadUserText(text: string): string {
+  if (!text.startsWith('[Group: ')) return text;
+  const end = text.indexOf('] ');
+  // Names are unescaped: do not guess which closing delimiter belongs to the transport header.
+  if (end < 0 || text.indexOf('] ', end + 2) !== -1 || !text.slice(0, end).includes(', From: ')) return '';
+  return text.slice(end + 2);
+}
+
 /** An independent request to picture this date, using the existing calendar date parser. */
 export function isExplicitDayRead(text: string, requested: string, now: Date, timezone: string): boolean {
-  return explicitDayReadClauses(text).some(
+  return explicitDayReadClauses(dayReadUserText(text)).some(
     (clause) =>
       explicitCalendarDates(clause, now, timezone).includes(requested) ||
       resolveDayReferences(clause, now, timezone)?.allowedDates.has(requested) === true,

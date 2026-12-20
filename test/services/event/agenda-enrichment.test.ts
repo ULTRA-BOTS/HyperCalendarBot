@@ -367,6 +367,7 @@ test('invitation summary counts all owner-visible statuses without replacing the
     { status: 'cancelled', count: 1 },
     { status: 'expired', count: 1 },
   ]);
+  expect(projected?.displayMetadata?.invitationSummaryScope).toBe('full');
   expect(projected?.displayMetadata?.invitationStatus).toContain('Alice: ⏳ pending');
 });
 
@@ -393,6 +394,7 @@ test('invitation summary in a group contains participant counts without private 
     { status: 'accepted', count: 1 },
     { status: 'maybe', count: 1 },
   ]);
+  expect(projected?.event.displayMetadata?.invitationSummaryScope).toBe('full');
   expect(JSON.stringify(projected?.event.displayMetadata)).not.toContain('Alice');
   expect(JSON.stringify(projected?.event.displayMetadata)).not.toContain('Private Bob');
   expect(JSON.stringify(projected?.event.displayMetadata)).not.toContain('pending');
@@ -406,6 +408,7 @@ test('invitation summary for an invitee includes only that viewers own status', 
   invite(e.id, 4, 'pending');
   const projected = enrichAgendaEvents([e], { userId: 2, language: 'en' }, agenda)[0];
   expect(projected?.displayMetadata?.invitationSummary).toEqual([{ status: 'accepted', count: 1 }]);
+  expect(projected?.displayMetadata?.invitationSummaryScope).toBe('self');
   expect(projected?.displayMetadata?.invitationStatus).toContain('Your invitation: ✅ accepted');
   expect(JSON.stringify(projected?.displayMetadata)).not.toContain('Private Bob');
   expect(JSON.stringify(projected?.displayMetadata)).not.toContain('declined');

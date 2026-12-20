@@ -183,6 +183,13 @@ function needsGroupTimezoneHint(
   );
 }
 
+function creationPreviewDataOwner(target: Target): number | 'group' {
+  const ownsEveryEvent = target.occurrences.every(
+    ({ event }) => event.owner_type === 'user' && event.user_id === target.ownerId,
+  );
+  return target.groupId === undefined && ownsEveryEvent ? target.ownerId : 'group';
+}
+
 /** Queue once after the actual creation batch, including successful writes before a later failed step. */
 export async function flushCreationPreviews(ctx: CreationPreviewContext): Promise<void> {
   const batch = claimCreationBatch(ctx);
@@ -192,8 +199,12 @@ export async function flushCreationPreviews(ctx: CreationPreviewContext): Promis
     const language = ctx.user.language === 'ru' ? 'ru' : 'en';
     if (needsGroupTimezoneHint(ctx, batch, timezone)) {
       const groupEventCount = batch.events.filter(
-        (event) => event.owner_type === 'group' && event.group_id === ctx.chatId,
+        (event) =>
+          event.owner_type === 'group' &&
+          event.group_id === ctx.chatId &&
+          ctx.eventService.getEventForGroup(event.id, ctx.chatId) !== null,
       ).length;
+      if (groupEventCount === 0) return;
       await ctx.sender.sendMessage(
         ctx.chatId,
         t(language).aiTools.meta.creationWeekNeedsGroupTimezone(groupEventCount),
@@ -228,7 +239,7 @@ export async function flushCreationPreviews(ctx: CreationPreviewContext): Promis
         requestId: `created:${ids.join(',')}`,
         creationGeneration: ids.at(-1),
         weeklyPinGeneration: target.eventIds.has(pinGeneration) ? pinGeneration : undefined,
-        dataOwner: target.groupId === undefined ? target.ownerId : 'group',
+        dataOwner: creationPreviewDataOwner(target),
         filename: 'week.png',
         ...creationPreviewJobAccess(ctx, target, timezone, batch.now, (occurrences) =>
           weekImageJob(
@@ -326,7 +337,7 @@ function creationPreviewOccurrenceKey(occurrence: EventOccurrence): string {
 
 function creationPreviewJobAccess(
   ctx: CreationPreviewContext,
-  target: Parameters<typeof readWeek>[1],
+  target: Pick<Target, 'ownerId' | 'groupId' | 'eventIds'>,
   timezone: string,
   now: Parameters<typeof readWeek>[3],
   build: (occurrences: EventOccurrence[]) => ImageRenderJob,
@@ -335,6 +346,9 @@ function creationPreviewJobAccess(
   return {
     buildJob: () => {
       const occurrences = readWeek(ctx, target, timezone, now);
+      if (!occurrences.some(({ event }) => target.eventIds.has(event.id))) {
+        throw new ImagePreUploadGuardError(new Error('CREATION_PREVIEW_TARGET_NOT_VISIBLE'), true);
+      }
       const keys = occurrences.map(creationPreviewOccurrenceKey);
       const ownPrivateOnly = occurrences.every(
         ({ event }) => event.owner_type === 'user' && event.user_id === ctx.user.telegram_id,
