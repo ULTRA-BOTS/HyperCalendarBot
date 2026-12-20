@@ -53,3 +53,6 @@ lint_checks:
     exempt_extensions: [json]
   ci:
     rig_source: git+https://git.hyperide.ai/ultrabricks/rig-cli@a71eb0a52e206aa2ee6bf824acfb7b8285c50ac9
+
+bun:
+  worktree_install: false
