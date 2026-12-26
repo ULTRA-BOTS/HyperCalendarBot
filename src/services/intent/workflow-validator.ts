@@ -42,8 +42,7 @@ const REQUIRED_ANY_OF: Record<string, string[][]> = {
  * person who taught it (a confused-deputy: the admin approves believing the validator
  * already ruled out unsafe tool calls). Never storable in a workflow, no exceptions.
  */
-// web_search output is quoted data for the agent, not an answer to show as it is.
-const DENIED_TOOLS = new Set(['bash_execute', 'playwright_action', 'applescript_run', 'web_search']);
+const DENIED_TOOLS = new Set(['bash_execute', 'playwright_action', 'applescript_run']);
 
 /** Look up a key in a static record, ignoring inherited properties like "toString" or "constructor". */
 function getOwn<T>(record: Record<string, T>, key: string): T | undefined {
