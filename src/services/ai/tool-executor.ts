@@ -42,6 +42,7 @@ import { handleConnectTelegramStatus, handleDismissConnectTelegramPrompt } from 
 import { handleGetInvitationStatus } from './tool-handlers/sharing.ts';
 import { handleGetFreeSlots } from './tool-handlers/slots.ts';
 import { handleConvertToTimezone, handleGetTimezoneInfoWithCityFallback } from './tool-handlers/timezone.ts';
+import { handleWebSearch } from './tool-handlers/web-search.ts';
 import { toolSchemas } from './tool-schemas.ts';
 import { withSchemaExcerpt } from './tools.ts';
 import type { AgentContext, ToolResult } from './types.ts';
@@ -115,6 +116,7 @@ export interface ToolInputMap {
   end_call: Record<never, never>;
   make_call: { text: string };
   get_holidays: { limit?: number };
+  web_search: { query: string };
   manage_settings: ManageSettingsInput;
   share_event: { event_id: number; target_type: 'user' | 'group'; target_id: number };
   send_invitation: {
@@ -246,6 +248,7 @@ const HANDLER_MAP: { [tool: string]: { meta?: import('./types.ts').ToolHandlerMe
   find_user: handleFindUser,
   get_history: handleGetHistory,
   get_holidays: handleGetHolidays,
+  web_search: handleWebSearch,
   get_invitation_status: handleGetInvitationStatus,
   get_google_calendar_status: handleGetGoogleCalendarStatus,
   list_google_calendars: handleListGoogleCalendars,

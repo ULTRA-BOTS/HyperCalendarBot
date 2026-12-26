@@ -26,7 +26,7 @@ import { HolidayService } from '../../../src/services/holiday/holiday-service.ts
  * tokenizer: for this mix of JSON and Cyrillic the estimator reads high. Read the
  * budgets as "no bigger than today", never as "fits in provider X".
  */
-const TOOL_CATALOG_CHAR_BUDGET = 36_000;
+const TOOL_CATALOG_CHAR_BUDGET = 36_400;
 const TOOL_CATALOG_TOKEN_BUDGET = 10_500;
 /**
  * The catalog is the largest part of a request but not the whole of it: the

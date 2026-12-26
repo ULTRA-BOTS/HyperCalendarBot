@@ -1,5 +1,5 @@
 import { describe, expect, mock, test } from 'bun:test';
-import type { VoiceAttachment } from 'gramio';
+import type { VideoNoteAttachment, VoiceAttachment } from 'gramio';
 import type { MessageHandlerDeps } from '../../../src/bot/handlers/message/types.ts';
 import {
   buildAgentContextFactory,
@@ -16,7 +16,7 @@ import type { KokoroTtsService } from '../../../src/services/voice/kokoro-tts-se
 import type { SileroTtsService } from '../../../src/services/voice/silero-tts-service.ts';
 import type { StressDictionary } from '../../../src/services/voice/stress-dictionary.ts';
 import { stub } from '../partial-stub.ts';
-import { makeUserRow } from '../telegram-fixtures.ts';
+import { makeUserRow, telegramChat } from '../telegram-fixtures.ts';
 import { makeHandlerDeps, makeMessageCtx, reserveIdleChatTurn } from './message-handler-fixtures.ts';
 
 describe('toEventSummary', () => {
@@ -151,6 +151,25 @@ describe('voice reply TTS fallback', () => {
     expect(reserveChatTurn).toHaveBeenCalledWith(100, 77);
     expect(seenByRun).toEqual([reservation]);
     expect(reservation.release).toHaveBeenCalledTimes(1);
+  });
+
+  test('transcribes a video note as mp4', async () => {
+    const transcribe = mock((_audio: Buffer, _mimeType?: string) => Promise.resolve('создай встречу'));
+    const deps = makeVoiceDeps({ transcriptionService: stub({ transcribe }) });
+    const videoNote = stub<VideoNoteAttachment>({ fileId: 'note-1', duration: 5 });
+
+    await createMessageHandler(deps)(makeMessageCtx({ dbUser: voiceUser, videoNote, text: undefined }));
+
+    expect(transcribe.mock.calls[0]?.[1]).toBe('video/mp4');
+    expect(deps.agent.run).toHaveBeenCalledTimes(1);
+  });
+
+  test('a video note in a group is left alone: the answer would show the sender’s own calendar', async () => {
+    const deps = makeVoiceDeps();
+    const videoNote = stub<VideoNoteAttachment>({ fileId: 'note-1', duration: 5 });
+    const chat = telegramChat('group', -100);
+    await createMessageHandler(deps)(makeMessageCtx({ dbUser: voiceUser, videoNote, chat, text: undefined }));
+    expect(deps.agent.run).not.toHaveBeenCalled();
   });
 
   test('uses primary sileroTts when available', async () => {

@@ -66,6 +66,7 @@ export function makeMessageCtx(overrides: Partial<MessageCtx> = {}): MessageCtx 
     chatHistoryId: undefined,
     updateId: undefined,
     voice: undefined,
+    videoNote: undefined,
     replyMessage: undefined,
     text: 'привет',
     chatId: 100,

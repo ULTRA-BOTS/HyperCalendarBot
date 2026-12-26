@@ -335,6 +335,8 @@ const proposeCalendarChangeSchema = z
 
 // ── Misc tools ──
 
+/** Unknown fields are dropped: a stray event_id would change which event a later «move it» means. */
+const webSearchSchema = z.object({ query: z.string().trim().min(1).max(300) });
 const getHolidaysSchema = z.object({ limit: z.number().optional() }).passthrough();
 
 const sendFeedbackSchema = z
@@ -498,6 +500,7 @@ export const toolSchemas: Record<ToolName, z.ZodType> = {
 
   // Misc tools
   get_holidays: getHolidaysSchema,
+  web_search: webSearchSchema,
   send_feedback: sendFeedbackSchema,
   calculate: calculateSchema,
   get_timezone_info: getTimezoneInfoSchema,

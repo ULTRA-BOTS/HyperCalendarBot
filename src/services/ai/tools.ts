@@ -278,6 +278,18 @@ const toolDefinitions: ToolDefinition[] = [
     },
   },
   {
+    name: 'web_search',
+    description:
+      'Search the web for public facts outside the calendar (opening hours, event dates, places). Never put contacts, private event details or home addresses in the query. Quote the returned source links exactly.',
+    input_schema: {
+      type: 'object' as const,
+      properties: {
+        query: { type: 'string', description: 'Full question.' },
+      },
+      required: ['query'],
+    },
+  },
+  {
     name: 'manage_settings',
     description:
       'Get or update user settings. To change the interface language you MUST call this with ' +
@@ -1046,6 +1058,8 @@ const toolDefinitions: ToolDefinition[] = [
 const CALL_EXCLUDED_TOOLS = new Set([
   'make_call',
   'render_day_image',
+  // Up to 40 seconds of silence on a phone line.
+  'web_search',
   'render_week_image',
   'render_month_image',
   'pick_users',
@@ -1057,6 +1071,8 @@ const CALL_ONLY_TOOLS = new Set(['end_call']);
 export interface ToolAvailability {
   /** Voice calls can be placed (AgentContext.calls, which needs the service tier): offers make_call. */
   calls?: boolean;
+  /** False hides web_search: no Claude key, or a transport without server-side search. */
+  webSearch?: boolean;
 }
 
 /**
@@ -1080,6 +1096,7 @@ export function getToolDefinitions(
     tools = toolDefinitions.filter((t) => !CALL_ONLY_TOOLS.has(t.name));
   }
   if (!available.calls) tools = tools.filter((t) => t.name !== 'make_call');
+  if (available.webSearch === false) tools = tools.filter((t) => t.name !== 'web_search');
 
   if (supplementMode) {
     tools = tools.filter((t) => t.name !== 'end_conversation');

@@ -27,7 +27,7 @@ describe('TranscriptionService', () => {
 
       const body = init?.body as FormData;
       expect(body.get('model')).toBe('whisper-large-v3');
-      expect(body.get('response_format')).toBe('json');
+      expect(body.get('response_format')).toBe('verbose_json');
 
       const file = body.get('file') as Blob;
       expect(file).toBeInstanceOf(Blob);
@@ -45,7 +45,7 @@ describe('TranscriptionService', () => {
       return new Response('Service unavailable', { status: 503 });
     }) as unknown as typeof fetch;
 
-    await expect(service.transcribe(Buffer.from('data'))).rejects.toThrow('HTTP 503');
+    await expect(service.transcribe(Buffer.from('data'))).rejects.toThrow('Every speech-to-text provider failed');
   });
 
   test('returns empty string when API returns empty text', async () => {
@@ -57,12 +57,15 @@ describe('TranscriptionService', () => {
     expect(result).toBe('');
   });
 
-  test('returns empty string when API returns no text field', async () => {
-    globalThis.fetch = mock(async () => {
-      return new Response(JSON.stringify({}));
+  test('falls back to Hugging Face when Groq rejects the request', async () => {
+    const urls: string[] = [];
+    globalThis.fetch = mock(async (url: string | URL | Request) => {
+      urls.push(String(url));
+      return urls.length === 1 ? new Response('', { status: 401 }) : new Response(JSON.stringify({ text: 'Привет' }));
     }) as unknown as typeof fetch;
 
-    const result = await service.transcribe(Buffer.from('data'));
-    expect(result).toBe('');
+    const result = await new TranscriptionService('gsk_test_token', 'hf_test').transcribe(Buffer.from('data'));
+    expect(result).toBe('Привет');
+    expect(urls[1]).toStartWith('https://router.huggingface.co/');
   });
 });

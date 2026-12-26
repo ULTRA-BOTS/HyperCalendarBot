@@ -57,6 +57,7 @@
     "playwright": "^1.59.1",
     "playwright-core": "^1.59.1",
     "rrule": "^2.8.1",
+    "telegram-bot-kit": "github:ULTRA-BOTS/telegram-bot-kit#v0.2.1",
     "zod": "^4.6.7"
   }
 }
