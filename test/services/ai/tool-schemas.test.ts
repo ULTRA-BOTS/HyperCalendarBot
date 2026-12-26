@@ -60,6 +60,7 @@ describe('toolSchemas', () => {
       'end_call',
       'make_call',
       'get_holidays',
+      'web_search',
       'manage_settings',
       'share_event',
       'send_invitation',

@@ -26,6 +26,7 @@
         "playwright": "^1.59.1",
         "playwright-core": "^1.59.1",
         "rrule": "^2.8.1",
+        "telegram-bot-kit": "github:ULTRA-BOTS/telegram-bot-kit#v0.2.1",
         "zod": "^4.6.7",
       },
       "devDependencies": {
@@ -475,6 +476,8 @@
     "strip-ansi-cjs": ["strip-ansi@6.0.1", "", { "dependencies": { "ansi-regex": "^5.0.1" } }, "sha512-Y38VPSHcqkFrCpFnQ9vuSXmquuv5oXOKpGeT6aGrr3o3Gc9AlVa6JBfUSOCnbxGGZF+/0ooI7KrPuUSztUdU5A=="],
 
     "strip-json-comments": ["strip-json-comments@5.0.3", "", {}, "sha512-1tB5mhVo7U+ETBKNf92xT4hrQa3pm0MZ0PQvuDnWgAAGHDsfp4lPSpiS6psrSiet87wyGPh9ft6wmhOMQ0hDiw=="],
+
+    "telegram-bot-kit": ["telegram-bot-kit@github:ULTRA-BOTS/telegram-bot-kit#dcfeb04", {}, "ULTRA-BOTS-telegram-bot-kit-dcfeb04", "sha512-ehiNCnNb1o7ZDDzlghdHyS8V+QEhHJrXttvqerwYlco2PZ3ggUYuNxMPYS0+8Bej+6AAU6ydCgc+L87cGl3kjQ=="],
 
     "text-encoding": ["text-encoding@0.6.4", "", {}, "sha512-hJnc6Qg3dWoOMkqP53F0dzRIgtmsAge09kxUIqGrEUS4qr5rWLckGYaQAVr+opBrIMRErGgy6f5aPnyPpyGRfg=="],
 

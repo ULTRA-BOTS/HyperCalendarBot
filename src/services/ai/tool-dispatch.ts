@@ -78,6 +78,7 @@ import {
 } from './tool-handlers/sharing.ts';
 import { handleGetFreeSlots } from './tool-handlers/slots.ts';
 import { handleConvertToTimezone, handleGetTimezoneInfoWithCityFallback } from './tool-handlers/timezone.ts';
+import { handleWebSearch } from './tool-handlers/web-search.ts';
 import { makeCallSchema } from './tool-schemas.ts';
 import type { AgentContext, ToolResult } from './types.ts';
 
@@ -139,6 +140,7 @@ const DISPATCH_TABLE: { [K in ToolName]: ToolHandler<K> } = {
   end_call: handleEndCall,
   make_call: (ctx, input) => handleMakeCall(ctx, makeCallSchema.parse(input)),
   get_holidays: handleGetHolidays,
+  web_search: handleWebSearch,
   manage_settings: handleManageSettings,
   connect_telegram_status: handleConnectTelegramStatus,
   dismiss_connect_telegram_prompt: handleDismissConnectTelegramPrompt,

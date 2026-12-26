@@ -3,6 +3,7 @@
 
 import { mkdir } from 'node:fs/promises';
 import { InlineKeyboard } from 'gramio';
+import { renderTranscript } from 'telegram-bot-kit/voice';
 import { t } from '../../../config/constants.ts';
 import type { User } from '../../../database/types.ts';
 import { withChatTurn } from '../../../services/ai/chat-turn-context.ts';
@@ -16,7 +17,6 @@ import {
   transliterateEnglish,
 } from '../../../services/voice/stress-marker.ts';
 import { cmdLogger } from '../../../utils/logger.ts';
-import { escapeHtml } from '../../../utils/telegram.ts';
 import type { BotCommandContext } from '../../types.ts';
 import { buildAgentContextFactory } from './agent-context.ts';
 import { downloadTelegramFile, TG_API } from './telegram-api.ts';
@@ -123,7 +123,7 @@ function reportVoiceErrorToAdmin(
 export async function handleVoiceMessage(
   ctx: BotCommandContext,
   user: User,
-  voice: { file_id: string; duration: number },
+  voice: { file_id: string; duration: number; mimeType?: string },
   deps: MessageHandlerDeps,
 ): Promise<void> {
   const chatId = ctx.chatId;
@@ -136,7 +136,7 @@ export async function handleVoiceMessage(
 
   try {
     const audioBuffer = await (deps.downloadVoiceBuffer ?? downloadTelegramFile)(botToken, voice.file_id);
-    const transcription = await deps.transcriptionService!.transcribe(audioBuffer);
+    const transcription = await deps.transcriptionService!.transcribe(audioBuffer, voice.mimeType);
 
     if (!transcription) {
       await ctx.send(t(lang).voice_stt_error);
@@ -146,9 +146,7 @@ export async function handleVoiceMessage(
     cmdLogger.info({ userId: user.telegram_id, transcription: transcription.slice(0, 100) }, 'Voice transcribed');
 
     // Show transcription to user as collapsed blockquote before AI response
-    await ctx.send(`<blockquote expandable>🎤 <i>${escapeHtml(transcription)}</i></blockquote>`, {
-      parse_mode: 'HTML',
-    });
+    await ctx.send(renderTranscript(transcription), { parse_mode: 'HTML' });
 
     const logChatId = Number(chatId) !== user.telegram_id ? Number(chatId) : undefined;
     const chatHistoryId = deps.conversationLogger.logUserMessage(user.telegram_id, transcription, logChatId);

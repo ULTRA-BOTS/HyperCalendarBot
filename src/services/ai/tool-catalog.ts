@@ -56,6 +56,7 @@ const GROUPS: Readonly<Record<string, readonly string[]>> = {
   ],
   presentation: ['render_day_image', 'render_week_image', 'render_month_image', 'render_table'],
   calculator: ['calculate'],
+  web: ['web_search'],
   interaction: [
     'ask_user',
     'pick_users',

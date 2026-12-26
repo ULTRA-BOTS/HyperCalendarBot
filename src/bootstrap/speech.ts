@@ -44,10 +44,10 @@ export async function loadStressDictionary(
   }
 }
 
-async function createTranscriptionService(config: Pick<EnvConfig, 'GROQ_API_KEY'>) {
+async function createTranscriptionService(config: Pick<EnvConfig, 'GROQ_API_KEY' | 'HF_TOKEN'>) {
   if (!config.GROQ_API_KEY) return undefined;
   const { TranscriptionService } = await import('../services/voice/transcription-service.ts');
-  const service = new TranscriptionService(config.GROQ_API_KEY);
+  const service = new TranscriptionService(config.GROQ_API_KEY, config.HF_TOKEN);
   botLogger.info('Voice transcription initialized (Whisper via Groq)');
   return service;
 }

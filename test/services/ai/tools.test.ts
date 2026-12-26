@@ -56,6 +56,7 @@ describe('toolDefinitions', () => {
     'search_events',
     'set_reminder',
     'get_holidays',
+    'web_search',
     'manage_settings',
     'get_upcoming',
     'snooze_event',

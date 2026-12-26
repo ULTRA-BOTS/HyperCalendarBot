@@ -13,6 +13,7 @@ const TOOL_LABELS: Record<string, Record<string, string>> = {
   get_free_slots: { en: '🔍 Free time', ru: '🔍 Свободное время' },
   search_events: { en: '🔍 Search', ru: '🔍 Поиск' },
   set_reminder: { en: '⏰ Reminder', ru: '⏰ Напоминание' },
+  web_search: { en: '🌐 Web search', ru: '🌐 Ищу в интернете' },
   get_holidays: { en: '🎉 Holidays', ru: '🎉 Праздники' },
   get_user_settings: { en: '⚙️ Settings', ru: '⚙️ Настройки' },
   update_user_settings: { en: '⚙️ Settings', ru: '⚙️ Настройки' },

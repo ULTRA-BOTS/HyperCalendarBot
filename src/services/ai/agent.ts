@@ -263,6 +263,7 @@ export class CalendarBotAgent {
     prepareQueuedTurn(ctx, slot);
     const startTime = Date.now();
     const requestSignal = AbortSignal.any([AbortSignal.timeout(this.requestTimeoutMs), this.shutdown.signal]);
+    ctx.requestSignal = requestSignal;
     const requestMetrics = new AgentRequestMetrics();
     const requestId = requestMetrics.requestId;
     aiLogger.info(

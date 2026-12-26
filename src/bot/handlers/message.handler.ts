@@ -156,10 +156,13 @@ async function redirectToOnboarding(ctx: BotCommandContext, user: User, deps: Me
 async function handleNonTextMessage(ctx: BotCommandContext, user: User, deps: MessageHandlerDeps): Promise<boolean> {
   if (await redirectToOnboarding(ctx, user, deps)) return true;
 
-  // Voice message → transcribe → pass to AI agent
-  const voice = ctx.voice;
+  // Voice message or video note → transcribe → pass to AI agent
+  // Video notes only in private chats: in a group they are talk between people, and this path answers with the
+  // sender's own calendar.
+  const voice = ctx.voice ?? (ctx.chat.type === 'private' ? ctx.videoNote : undefined);
   if (voice && deps.transcriptionService && deps.botToken) {
-    await handleVoiceMessage(ctx, user, { file_id: voice.fileId, duration: voice.duration }, deps);
+    const mimeType = ctx.voice ? 'audio/ogg' : 'video/mp4';
+    await handleVoiceMessage(ctx, user, { file_id: voice.fileId, duration: voice.duration, mimeType }, deps);
     return true;
   }
 

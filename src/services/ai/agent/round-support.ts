@@ -6,14 +6,18 @@ import type { aiStreamRound, StreamCallbacks, StreamRoundResult, StreamToolCall 
 import type { TelegramStreamWriter } from '../telegram-stream.ts';
 import { SILENT_TOOLS, SKIP_PERSIST_TOOLS } from '../tool-executor.ts';
 import { DISCOVERY_TOOL, runRoundRevealingRejectedTools } from '../tool-exposure.ts';
+import { canSearchWeb } from '../tool-handlers/web-search.ts';
 import { getToolDefinitions } from '../tools.ts';
 import type { AgentContext } from '../types.ts';
 import type { MessageParam } from './message-sanitizer.ts';
 import type { ToolExposure } from './tool-round.ts';
 
-/** The request's tool catalog: its mode's tools, with make_call only when a call can be placed. */
+/** The request's tool catalog: its mode's tools, with make_call and web_search only when they can work. */
 export function toolDefinitionsFor(ctx: AgentContext): OpenAI.ChatCompletionTool[] {
-  return getToolDefinitions(ctx.inputMode, ctx.supplementMode, { calls: ctx.calls !== undefined });
+  return getToolDefinitions(ctx.inputMode, ctx.supplementMode, {
+    calls: ctx.calls !== undefined,
+    webSearch: canSearchWeb(),
+  });
 }
 
 /** Detect [SKIP] / ellipsis-only outputs the bot should discard instead of sending. */
