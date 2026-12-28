@@ -23,15 +23,18 @@ import type { DeleteEventInput } from './types.ts';
 /**
  * The calendar owner whose accepted invitation a secretary's tap would decline, or null. The list
  * names the meeting and not the calendar, so it is offered only in the secretary's private chat
- * (by chat id: some entry points pass a group chat without the group flag), only without an answer
- * of the secretary's own, and only when one managed calendar holds it (the author's counts). A
- * group event is never offered: membership gained before the tap would turn the decline into a
- * delete for everyone.
+ * (by chat id: some entry points pass a group chat without the group flag), only without an
+ * invitation or answer of the secretary's own, and only when one managed calendar holds it (the
+ * author's counts). A group event is never offered: membership gained before the tap would turn
+ * the decline into a delete for everyone.
  */
 function representedInvitee(ctx: AgentContext, event: CalendarEvent): number | null {
   const actorId = ctx.user.telegram_id;
   if (ctx.chatId !== actorId || event.owner_type === 'group') return null;
   const participants = ctx.participantRepo?.getByEvent(event.id) ?? [];
+  // An invitation declined before it was ever accepted has no participant row.
+  const invitations = ctx.sharing?.invitationRepo;
+  if (!invitations || invitations.findActiveOrRespondedByEventAndInvitee(event.id, actorId)) return null;
   if (participants.some((p) => p.user_id === actorId)) return null;
   const managed = new Map(
     ctx.secretary?.secretaryRepo.getActiveSecretaryFor(actorId).map((s) => [s.owner_id, s.permission]),

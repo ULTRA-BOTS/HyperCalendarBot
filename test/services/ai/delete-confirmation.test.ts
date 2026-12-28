@@ -12,6 +12,7 @@ import { EventReminderRepository } from '../../../src/database/repositories/even
 import { GroupChatRepository } from '../../../src/database/repositories/group-chat.repository.ts';
 import { GroupMemberRepository } from '../../../src/database/repositories/group-member.repository.ts';
 import { HolidayRepository } from '../../../src/database/repositories/holiday.repository.ts';
+import { InvitationRepository } from '../../../src/database/repositories/invitation.repository.ts';
 import { NotificationPreferencesRepository } from '../../../src/database/repositories/notification-preferences.repository.ts';
 import { ParticipantRepository } from '../../../src/database/repositories/participant.repository.ts';
 import { SecretaryRepository } from '../../../src/database/repositories/secretary.repository.ts';
@@ -84,6 +85,8 @@ describe('bot-rendered delete confirmation', () => {
       userRepo: new UserRepository(db),
       eventReminderRepo: new EventReminderRepository(db),
       participantRepo: new ParticipantRepository(db),
+      // The delete path reads only the invitation rows of the sharing capability.
+      sharing: { invitationRepo: new InvitationRepository(db) } as unknown as AgentContext['sharing'],
       secretary: {
         secretaryRepo: new SecretaryRepository(db),
         secretaryForLine: undefined,
@@ -388,6 +391,15 @@ describe('bot-rendered delete confirmation', () => {
   test("a secretary who answered the invitation too is not offered the owner's copy", async () => {
     const eventId = principalMeeting('write');
     new ParticipantRepository(db).add(eventId, ACTOR, 'declined');
+    expect((await askAs(context(), eventId)).success).toBe(false);
+    expect(sent).toHaveLength(0);
+  });
+
+  test("a secretary who declined an invitation without ever accepting is not offered the owner's copy", async () => {
+    const eventId = principalMeeting('write');
+    const invitations = new InvitationRepository(db);
+    const invitation = invitations.create({ event_id: eventId, inviter_id: AUTHOR, invitee_id: ACTOR });
+    invitations.updateStatus(invitation.id, 'declined', 'pending');
     expect((await askAs(context(), eventId)).success).toBe(false);
     expect(sent).toHaveLength(0);
   });
