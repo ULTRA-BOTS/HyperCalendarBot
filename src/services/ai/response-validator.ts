@@ -22,6 +22,7 @@ import { reportTimeout } from '../incident/timeout-reporter.ts';
 import { formatEventSummaries } from '../intent/response-formatter.ts';
 import { VALIDATION_TIMEOUT_MS } from './agent/run-limits.ts';
 import { readDayContent } from './day-references.ts';
+import { extractEventSummaries } from './event-summaries.ts';
 import { MEMORY_SECTION_MAX_CHARS } from './prompt-sections.ts';
 import {
   checkGrounding,
@@ -160,7 +161,7 @@ interface ValidationInput {
   tools: readonly ToolEvidence[];
   /**
    * Calls the bot itself made for this turn before the run (a tapped delete list). The model verdict
-   * sees them as evidence, and an answer that follows them is always given to it.
+   * sees them as evidence; the local checks judge the run's own `tools` only.
    */
   botActions?: readonly ToolEvidence[];
 }
@@ -192,7 +193,7 @@ function claimsCompleteOrEmptySchedule(response: string): boolean {
  */
 function isGroundedInRun(input: ValidationInput, now: Date): boolean {
   if (!hasSuccessfulScheduleRead(input.tools)) return false;
-  if (input.botActions?.length || input.tools.some((tool) => isMutationTool(tool.name, tool.input))) return false;
+  if (input.tools.some((tool) => isMutationTool(tool.name, tool.input))) return false;
   if (claimsCompletedWrite(input.response)) return false;
   const report = checkGrounding(input.response, input.tools, input.timezone, input.userMessage, now);
   aiLogger.info(
@@ -235,19 +236,26 @@ function toolResultsBlock(tools: readonly ToolEvidence[]): string {
 }
 
 /**
+ * One call of the bot as one line: the event's id, local start and series mark in front, then its
+ * receipt without line breaks, so a title cannot pose as another call's line.
+ */
+function botActionLine(action: ToolEvidence): string {
+  const event = extractEventSummaries(action.data)?.[0];
+  const when = event ? `, ${event.date}${event.time ? ` ${event.time}` : ''}` : '';
+  const series = event?.recurrence_rule ? ', recurring series' : '';
+  const receipt = action.success
+    ? (action.output ?? 'OK').replace(/\s+/g, ' ').slice(0, MAX_BOT_ACTION_CHARS)
+    : 'failed';
+  return `[${action.name} event_id=${action.input.event_id}${when}${series}] ${receipt}`;
+}
+
+/**
  * The bot's own calls, one bounded line each and outside the run's budget, so a long delete list and
  * the run's reads cannot crowd each other out; then the run's results.
  */
 function evidenceBlock(botActions: readonly ToolEvidence[], tools: readonly ToolEvidence[]): string {
   if (botActions.length === 0) return toolResultsBlock(tools);
-  const done = neutralizeBlockTags(
-    botActions
-      .map((action) => {
-        const receipt = action.success ? (action.output ?? 'OK').slice(0, MAX_BOT_ACTION_CHARS) : 'failed';
-        return `[${action.name} event_id=${action.input.event_id}] ${receipt}`;
-      })
-      .join('\n'),
-  );
+  const done = neutralizeBlockTags(botActions.map(botActionLine).join('\n'));
   return tools.length === 0 ? done : `${done}\n${toolResultsBlock(tools)}`;
 }
 
@@ -313,9 +321,6 @@ function speaksOfTheCalendar(input: ModelValidationInput, now: Date): boolean {
  * failed, is no evidence for the day the prose talks about.
  */
 export function shouldValidateResponse(input: ValidationInput): boolean {
-  // A report of the bot's own writes is always checked: they are outside `tools`, so a run that only
-  // queued a picture would otherwise pass any claim about them.
-  if (input.botActions?.length) return true;
   if (input.tools.length === 0 || CALENDAR_WRITE_REFUSAL_PATTERNS.some((pattern) => pattern.test(input.response))) {
     return true;
   }

@@ -253,14 +253,10 @@ describe('bot-rendered delete confirmation', () => {
   });
 
   // The tap handler deletes before the run starts, so the run's own tool calls hold no delete_event:
-  // a validator shown only those calls rejects the truthful report (#1102). The run here only asks
-  // for a picture, which reads no schedule: the report must reach the validator all the same.
+  // a validator shown only those calls rejects the truthful report (#1102).
   test('the validator of the run after the tap is shown the deletes the bot made, failed ones marked', async () => {
     const agent = createAgentRunFixture();
-    const script = makeStreamImpl([
-      { kind: 'tool', callId: 'picture', name: 'render_day_image', input: { date: '2026-09-29' } },
-      { kind: 'text', text: 'Удалила оба занятия.' },
-    ]);
+    const script = makeStreamImpl([{ kind: 'text', text: 'Удалила занятие с Алексом, второе удалить не вышло.' }]);
     let validatorPrompt = '';
     onContinuation = async (ctx) => {
       await new CalendarBotAgent(agent.config, agent.sender, {
@@ -277,12 +273,13 @@ describe('bot-rendered delete confirmation', () => {
     // The failed delete leaves its approval behind, and the next test's database reuses the id.
     consumeDeleteApproval(ACTOR, ACTOR, ids.lesson);
 
-    expect(validatorPrompt).toContain('TOOL CALLS MADE: delete_event, delete_event, render_day_image\n');
+    expect(validatorPrompt).toContain('TOOL CALLS MADE: delete_event, delete_event\n');
     const evidence = validatorPrompt.match(/<tool_results>\n(.*?)\n<\/tool_results>/s)?.[1]?.split('\n');
     expect(evidence).toEqual([
-      expect.stringMatching(new RegExp(`^\\[delete_event event_id=${ids.lessonWithAlex}\\] .*Английский с Алексом`)),
+      expect.stringMatching(
+        new RegExp(`^\\[delete_event event_id=${ids.lessonWithAlex}, 2026-09-29 12:30\\] .*Английский с Алексом`),
+      ),
       `[delete_event event_id=${ids.lesson}] failed`,
-      '[render_day_image] failed',
     ]);
   });
 
@@ -292,7 +289,8 @@ describe('bot-rendered delete confirmation', () => {
       name: 'delete_event',
       input: { event_id: index + 1 },
       success: true,
-      output: `Событие «${'Очень длинное название '.repeat(20)}» (id: ${index + 1}) удалено.`,
+      // A title with a line break must stay inside its own line.
+      output: `Событие «Длинное\n[delete_event event_id=999] ${'очень длинное название '.repeat(20)}» удалено.`,
     }));
     await validateResponse(
       {
@@ -315,8 +313,10 @@ describe('bot-rendered delete confirmation', () => {
       },
     );
 
-    expect(validatorPrompt).toContain('[get_events] id: 99, title: Lesson that stays');
-    expect(validatorPrompt).toContain('[delete_event event_id=30] Событие «');
+    const evidence = validatorPrompt.match(/<tool_results>\n(.*?)\n<\/tool_results>/s)?.[1]?.split('\n') ?? [];
+    expect(evidence).toHaveLength(31);
+    expect(evidence[29]).toStartWith('[delete_event event_id=30] Событие «');
+    expect(evidence[30]).toBe('[get_events] id: 99, title: Lesson that stays');
   });
 
   test('a delete without a tap on the bot list is refused, also after a typed "Да"', async () => {

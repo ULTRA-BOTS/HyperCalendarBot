@@ -328,7 +328,8 @@ export function registerAiRoutes(dispatch: CallbackDispatch, deps: CallbackRoute
         ...(target.ownerId !== undefined && { owner_id: target.ownerId }),
       };
       const result = await executeTool(agentCtx, 'delete_event', input);
-      botActions.push({ name: 'delete_event', input, success: result.success, output: result.output });
+      const { success, output, data } = result;
+      botActions.push({ name: 'delete_event', input, success, output, data });
       (result.success ? deleted : failed).push(target);
     }
     const kept = targets.filter((target) => !chosen.includes(target));
