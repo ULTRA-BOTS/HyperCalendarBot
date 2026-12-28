@@ -5,16 +5,22 @@ import type { InlineKeyboard, TelegramInlineKeyboardMarkup } from 'gramio';
 import { createCallbackHandler } from '../../../src/bot/handlers/callback.handler.ts';
 import type { BotCallbackContext } from '../../../src/bot/types.ts';
 import { migrations } from '../../../src/database/migrations.ts';
+import { CalendarProposalRepository } from '../../../src/database/repositories/calendar-proposal.repository.ts';
 import { ChatHistoryRepository } from '../../../src/database/repositories/chat-history.repository.ts';
 import { EventRepository } from '../../../src/database/repositories/event.repository.ts';
 import { EventReminderRepository } from '../../../src/database/repositories/event-reminder.repository.ts';
+import { GroupChatRepository } from '../../../src/database/repositories/group-chat.repository.ts';
+import { GroupMemberRepository } from '../../../src/database/repositories/group-member.repository.ts';
 import { HolidayRepository } from '../../../src/database/repositories/holiday.repository.ts';
+import { InvitationRepository } from '../../../src/database/repositories/invitation.repository.ts';
 import { NotificationPreferencesRepository } from '../../../src/database/repositories/notification-preferences.repository.ts';
+import { ParticipantRepository } from '../../../src/database/repositories/participant.repository.ts';
+import { SecretaryRepository } from '../../../src/database/repositories/secretary.repository.ts';
 import { UserRepository } from '../../../src/database/repositories/user.repository.ts';
 import { runMigrations } from '../../../src/database/schema.ts';
 import type { User } from '../../../src/database/types.ts';
 import { _resetToolThrottleForTest, executeTool } from '../../../src/services/ai/tool-executor.ts';
-import type { AgentContext } from '../../../src/services/ai/types.ts';
+import type { AgentContext, ToolResult } from '../../../src/services/ai/types.ts';
 import { ConversationLogger } from '../../../src/services/conversation-logger.ts';
 import { EventService } from '../../../src/services/event/event-service.ts';
 import { HolidayService } from '../../../src/services/holiday/holiday-service.ts';
@@ -30,6 +36,8 @@ import { png } from '../../fixtures/png.ts';
 const NOW = new Date('2026-09-27T21:12:13Z');
 const ACTOR = 7001;
 const OTHER_MEMBER = 7002;
+const PRINCIPAL = 7003;
+const AUTHOR = 7004;
 const GROUP_CHAT = -100500;
 
 interface Sent {
@@ -76,6 +84,14 @@ describe('bot-rendered delete confirmation', () => {
       chatHistory: new ChatHistoryRepository(db),
       userRepo: new UserRepository(db),
       eventReminderRepo: new EventReminderRepository(db),
+      participantRepo: new ParticipantRepository(db),
+      // The delete path reads only the invitation rows of the sharing capability.
+      sharing: { invitationRepo: new InvitationRepository(db) } as unknown as AgentContext['sharing'],
+      secretary: {
+        secretaryRepo: new SecretaryRepository(db),
+        secretaryForLine: undefined,
+        calendarProposalRepo: new CalendarProposalRepository(db),
+      },
       conversationLogger: new ConversationLogger(new ChatHistoryRepository(db)),
       sender: {
         sendMessage: async () => ({ message_id: 1 }),
@@ -318,6 +334,146 @@ describe('bot-rendered delete confirmation', () => {
     expect(result.success).toBe(false);
     expect(result.error).toContain('999999');
     expect(sent).toHaveLength(0);
+  });
+
+  /** A meeting a third user authored and PRINCIPAL accepted; ACTOR is PRINCIPAL's secretary. */
+  function principalMeeting(permission: 'read' | 'write'): number {
+    const users = new UserRepository(db);
+    users.create({ telegram_id: PRINCIPAL, timezone: 'Europe/Belgrade', language: 'ru' });
+    users.create({ telegram_id: AUTHOR, timezone: 'Europe/Belgrade', language: 'ru' });
+    const secretaries = new SecretaryRepository(db);
+    const access = secretaries.upsert({ owner_id: PRINCIPAL, secretary_id: ACTOR, permission });
+    secretaries.updateStatus(access.id, 'active');
+    const meeting = eventService.createEvent({
+      user_id: AUTHOR,
+      title: 'Созвон',
+      start_at: '2026-09-29T09:00:00.000Z',
+      end_at: '2026-09-29T10:00:00.000Z',
+      timezone: 'Europe/Belgrade',
+    });
+    new ParticipantRepository(db).add(meeting.id, PRINCIPAL, 'accepted');
+    return meeting.id;
+  }
+
+  function principalStatus(eventId: number): string | undefined {
+    return new ParticipantRepository(db).findByEventAndUser(eventId, PRINCIPAL)?.status;
+  }
+
+  test("a secretary's tap declines for the owner a meeting someone else authored", async () => {
+    const eventId = principalMeeting('write');
+    const asked = await executeTool(context(), 'ask_user', {
+      question: 'Удалить?',
+      options: ['Да'],
+      event_ids: [eventId],
+    });
+    expect(asked.success).toBe(true);
+    await callbackHandler()(tap(sent[0]!.buttons[0]!.data, sent[0]!));
+    expect(principalStatus(eventId)).toBe('declined');
+    expect(eventService.getEvent(eventId, AUTHOR)).not.toBeNull();
+  });
+
+  test("a read-only secretary cannot list the owner's accepted meeting", async () => {
+    const eventId = principalMeeting('read');
+    const asked = await executeTool(context(), 'ask_user', {
+      question: 'Удалить?',
+      options: ['Да'],
+      event_ids: [eventId],
+    });
+    expect(asked.success).toBe(false);
+    expect(sent).toHaveLength(0);
+    expect(principalStatus(eventId)).toBe('accepted');
+  });
+
+  function askAs(ctx: AgentContext, eventId: number): Promise<ToolResult> {
+    return executeTool(ctx, 'ask_user', { question: 'Удалить?', options: ['Да'], event_ids: [eventId] });
+  }
+
+  test("a secretary who answered the invitation too is not offered the owner's copy", async () => {
+    const eventId = principalMeeting('write');
+    new ParticipantRepository(db).add(eventId, ACTOR, 'declined');
+    expect((await askAs(context(), eventId)).success).toBe(false);
+    expect(sent).toHaveLength(0);
+  });
+
+  test("a secretary who declined an invitation without ever accepting is not offered the owner's copy", async () => {
+    const eventId = principalMeeting('write');
+    const invitations = new InvitationRepository(db);
+    const invitation = invitations.create({ event_id: eventId, inviter_id: AUTHOR, invitee_id: ACTOR });
+    invitations.updateStatus(invitation.id, 'declined', 'pending');
+    expect((await askAs(context(), eventId)).success).toBe(false);
+    expect(sent).toHaveLength(0);
+  });
+
+  test("the owner's accepted meeting is never listed into a group chat, flagged as one or not", async () => {
+    const eventId = principalMeeting('write');
+    const inGroup = context({ isGroup: true, groupChatId: GROUP_CHAT, chatId: GROUP_CHAT });
+    expect((await askAs(inGroup, eventId)).success).toBe(false);
+    expect((await askAs(context({ chatId: GROUP_CHAT }), eventId)).success).toBe(false);
+    expect(sent).toHaveLength(0);
+  });
+
+  test('a meeting that two managed calendars accepted is not offered for either', async () => {
+    const eventId = principalMeeting('write');
+    const secretaries = new SecretaryRepository(db);
+    const access = secretaries.upsert({ owner_id: OTHER_MEMBER, secretary_id: ACTOR, permission: 'read' });
+    secretaries.updateStatus(access.id, 'active');
+    new ParticipantRepository(db).add(eventId, OTHER_MEMBER, 'accepted');
+    expect((await askAs(context(), eventId)).success).toBe(false);
+    expect(sent).toHaveLength(0);
+  });
+
+  test('a meeting whose author the secretary also manages is not offered as a decline', async () => {
+    const eventId = principalMeeting('write');
+    const secretaries = new SecretaryRepository(db);
+    const access = secretaries.upsert({ owner_id: AUTHOR, secretary_id: ACTOR, permission: 'read' });
+    secretaries.updateStatus(access.id, 'active');
+    expect((await askAs(context(), eventId)).success).toBe(false);
+    expect(sent).toHaveLength(0);
+  });
+
+  test("a group's shared event the owner accepted is not offered to an outside secretary", async () => {
+    principalMeeting('write');
+    new GroupChatRepository(db).upsertGroup({ chat_id: GROUP_CHAT, title: 'Команда', added_by: AUTHOR });
+    new GroupMemberRepository(db).upsert(GROUP_CHAT, AUTHOR);
+    // SQLite stamps joined_at with the real clock; the event must fall inside the membership.
+    db.run("UPDATE group_members SET joined_at = '2026-01-01 00:00:00'");
+    const shared = eventService.createEvent({
+      user_id: AUTHOR,
+      title: 'Планёрка',
+      start_at: '2026-09-30T09:00:00.000Z',
+      timezone: 'Europe/Belgrade',
+      owner_type: 'group',
+      group_id: GROUP_CHAT,
+      created_by: AUTHOR,
+    });
+    new ParticipantRepository(db).add(shared.id, PRINCIPAL, 'accepted');
+    // The author sees it, so the lookup reaches the invitee branch; the owner is not a member yet.
+    expect(eventService.getEvent(shared.id, AUTHOR)).not.toBeNull();
+    expect((await askAs(context(), shared.id)).success).toBe(false);
+    expect(sent).toHaveLength(0);
+  });
+
+  test('a tap whose delete did not run leaves no approval for a later delete_event', async () => {
+    const eventId = principalMeeting('write');
+    expect((await askAs(context(), eventId)).success).toBe(true);
+    const participants = new ParticipantRepository(db);
+    participants.updateStatus(eventId, PRINCIPAL, 'declined');
+    await callbackHandler()(tap(sent[0]!.buttons[0]!.data, sent[0]!));
+    participants.add(eventId, ACTOR, 'accepted');
+    expect((await executeTool(context(), 'delete_event', { event_id: eventId })).success).toBe(false);
+    expect(participants.findByEventAndUser(eventId, ACTOR)?.status).toBe('accepted');
+  });
+
+  test('deleting a meeting the owner already declined says it is already removed', async () => {
+    const eventId = principalMeeting('write');
+    new ParticipantRepository(db).updateStatus(eventId, PRINCIPAL, 'declined');
+    const result = await executeTool(context(), 'delete_event', {
+      event_id: eventId,
+      owner_id: PRINCIPAL,
+      scope: 'personal',
+    });
+    expect(result.success).toBe(false);
+    expect(result.error).toContain('already removed from this calendar');
   });
 
   test('an event created earlier in the same run can be undone without a confirmation', async () => {
