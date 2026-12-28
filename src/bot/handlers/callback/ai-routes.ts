@@ -17,6 +17,7 @@ import {
   takeDeleteConfirmation,
 } from '../../../services/ai/delete-confirmation.ts';
 import { confirmRecipientApproval, finishRecipientApproval } from '../../../services/ai/recipient-confirmation.ts';
+import type { ToolEvidence } from '../../../services/ai/response-grounding.ts';
 import { executeTool } from '../../../services/ai/tool-executor.ts';
 import { pauseStateFromGramioRecord } from '../../../services/scene-pause.ts';
 import { cmdLogger } from '../../../utils/logger.ts';
@@ -319,12 +320,16 @@ export function registerAiRoutes(dispatch: CallbackDispatch, deps: CallbackRoute
     const agentCtx = agentContinuation.buildContext(user, chatId, '', groupInfo);
     const deleted: DeleteTarget[] = [];
     const failed: DeleteTarget[] = [];
+    const botActions: ToolEvidence[] = [];
     for (const target of chosen) {
-      const result = await executeTool(agentCtx, 'delete_event', {
+      const input = {
         event_id: target.eventId,
         scope: target.scope,
         ...(target.ownerId !== undefined && { owner_id: target.ownerId }),
-      });
+      };
+      const result = await executeTool(agentCtx, 'delete_event', input);
+      const { success, output, data } = result;
+      botActions.push({ name: 'delete_event', input: { ...input, title: target.title }, success, output, data });
       (result.success ? deleted : failed).push(target);
     }
     const kept = targets.filter((target) => !chosen.includes(target));
@@ -334,7 +339,7 @@ export function registerAiRoutes(dispatch: CallbackDispatch, deps: CallbackRoute
       deleteReportForAgent({ deleted, kept, failed }, user.timezone),
       agentContinuation,
       chatId,
-      agentCtx.changedDays,
+      { changedDays: agentCtx.changedDays, botActions },
     ).catch((err: unknown) => cmdLogger.error({ err }, 'AI continuation after delete confirmation failed'));
   });
 

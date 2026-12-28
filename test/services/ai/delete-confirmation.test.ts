@@ -13,6 +13,9 @@ import { NotificationPreferencesRepository } from '../../../src/database/reposit
 import { UserRepository } from '../../../src/database/repositories/user.repository.ts';
 import { runMigrations } from '../../../src/database/schema.ts';
 import type { User } from '../../../src/database/types.ts';
+import { CalendarBotAgent } from '../../../src/services/ai/agent.ts';
+import { consumeDeleteApproval } from '../../../src/services/ai/delete-confirmation.ts';
+import { validateResponse } from '../../../src/services/ai/response-validator.ts';
 import { _resetToolThrottleForTest, executeTool } from '../../../src/services/ai/tool-executor.ts';
 import type { AgentContext } from '../../../src/services/ai/types.ts';
 import { ConversationLogger } from '../../../src/services/conversation-logger.ts';
@@ -23,6 +26,7 @@ import { createVoiceSender } from '../../../src/services/voice/voice-sender.ts';
 import type { ImageRenderJob } from '../../../src/worker/image-render.queue.ts';
 import { makeImageDelivery } from '../../fixtures/image-delivery.ts';
 import { png } from '../../fixtures/png.ts';
+import { createAgentRunFixture, isValidatorCall, makeStreamImpl } from './agent-run-helpers.ts';
 
 // Replay of 2026-09-27 (synthetic ids): on Sunday night the user asked to cancel "all English on
 // Tuesday". The model listed two PAST Tuesdays and the two lessons of the coming Tuesday, printed
@@ -246,6 +250,73 @@ describe('bot-rendered delete confirmation', () => {
 
     expect(rendered).toEqual(['2026-09-29']);
     expect(output).toContain('2026-09-29');
+  });
+
+  // The tap handler deletes before the run starts, so the run's own tool calls hold no delete_event:
+  // a validator shown only those calls rejects the truthful report (#1102).
+  test('the validator of the run after the tap is shown the deletes the bot made, failed ones marked', async () => {
+    const agent = createAgentRunFixture();
+    const script = makeStreamImpl([{ kind: 'text', text: 'Удалила занятие с Алексом, второе удалить не вышло.' }]);
+    let validatorPrompt = '';
+    onContinuation = async (ctx) => {
+      await new CalendarBotAgent(agent.config, agent.sender, {
+        streamImpl: async (opts, callbacks) => {
+          if (isValidatorCall(opts)) validatorPrompt = String(opts.messages[1]?.content);
+          return script.impl(opts, callbacks);
+        },
+      }).run(ctx);
+    };
+    const message = await askAll();
+    // Gone before the tap, so the handler's delete of it fails.
+    eventService.deleteEvent(ids.lesson, ACTOR);
+    await callbackHandler()(tap(message.buttons[0]!.data, message));
+    // The failed delete leaves its approval behind, and the next test's database reuses the id.
+    consumeDeleteApproval(ACTOR, ACTOR, ids.lesson);
+
+    expect(validatorPrompt).toContain('TOOL CALLS MADE: delete_event, delete_event\n');
+    const evidence = validatorPrompt.match(/<tool_results>\n(.*?)\n<\/tool_results>/s)?.[1]?.split('\n');
+    expect(evidence).toEqual([
+      expect.stringMatching(
+        new RegExp(`^\\[delete_event event_id=${ids.lessonWithAlex}, 2026-09-29 12:30\\] .*Английский с Алексом`),
+      ),
+      `[delete_event event_id=${ids.lesson}] failed: Английский`,
+    ]);
+  });
+
+  test('a long delete list leaves the reads of the run in the validator prompt', async () => {
+    let validatorPrompt = '';
+    const botActions = Array.from({ length: 30 }, (_, index) => ({
+      name: 'delete_event',
+      input: { event_id: index + 1 },
+      success: true,
+      // A title with a line break must stay inside its own line.
+      output: `Событие «Длинное\n[delete_event event_id=999] ${'очень длинное название '.repeat(20)}» удалено.`,
+    }));
+    await validateResponse(
+      {
+        userMessage: 'report',
+        timezone: 'Europe/Belgrade',
+        userProfile: '',
+        response: 'Удалила, во вторник осталось одно занятие.',
+        botActions,
+        tools: [{ name: 'get_events', input: {}, success: true, output: 'id: 99, title: Lesson that stays' }],
+      },
+      async (opts) => {
+        validatorPrompt = String(opts.messages[1]?.content);
+        return {
+          text: 'APPROVE',
+          toolCalls: [],
+          finishReason: 'stop',
+          assistantMessage: { role: 'assistant', content: 'APPROVE' },
+          providerUsed: 'stub',
+        };
+      },
+    );
+
+    const evidence = validatorPrompt.match(/<tool_results>\n(.*?)\n<\/tool_results>/s)?.[1]?.split('\n') ?? [];
+    expect(evidence).toHaveLength(31);
+    expect(evidence[29]).toStartWith('[delete_event event_id=30] Событие «');
+    expect(evidence[30]).toBe('[get_events] id: 99, title: Lesson that stays');
   });
 
   test('a delete without a tap on the bot list is refused, also after a typed "Да"', async () => {

@@ -22,6 +22,7 @@ import { reportTimeout } from '../incident/timeout-reporter.ts';
 import { formatEventSummaries } from '../intent/response-formatter.ts';
 import { VALIDATION_TIMEOUT_MS } from './agent/run-limits.ts';
 import { readDayContent } from './day-references.ts';
+import { extractEventSummaries } from './event-summaries.ts';
 import { MEMORY_SECTION_MAX_CHARS } from './prompt-sections.ts';
 import {
   checkGrounding,
@@ -45,6 +46,8 @@ const MAX_RESPONSE_CHARS = 2000;
 const MAX_TOOL_RESULT_CHARS = 600;
 /** Cap for all tool results shown to the validator together. */
 const MAX_TOOL_RESULTS_CHARS = 2400;
+/** Cap for one bot action's receipt; the event id in front of it survives the cut. */
+const MAX_BOT_ACTION_CHARS = 120;
 /**
  * Cap for the user's profile shown to the validator. The profile opens with the
  * saved-facts section, whose fact lines are held to MEMORY_SECTION_MAX_CHARS and
@@ -156,6 +159,11 @@ interface ValidationInput {
   timezone: string;
   /** Every tool call of this run with the result it returned, in call order. */
   tools: readonly ToolEvidence[];
+  /**
+   * Calls the bot itself made for this turn before the run (a tapped delete list). The model verdict
+   * sees them as evidence; the local checks judge the run's own `tools` only.
+   */
+  botActions?: readonly ToolEvidence[];
 }
 
 /** The model verdict also weighs what the agent was told about the user, not only this run's tools. */
@@ -225,6 +233,30 @@ function toolResultsBlock(tools: readonly ToolEvidence[]): string {
       )
       .join('\n'),
   ).slice(0, MAX_TOOL_RESULTS_CHARS);
+}
+
+/**
+ * One call of the bot as one line: the event's id, local start and series mark in front, then its
+ * receipt, or the title of an event it failed on. No line breaks, so a title cannot pose as another
+ * call's line. An all-day event gets no date: its summary date shifts west of UTC.
+ */
+function botActionLine(action: ToolEvidence): string {
+  const event = extractEventSummaries(action.data)?.[0];
+  const when = !event ? '' : event.all_day ? ', all day' : `, ${event.date} ${event.time}`;
+  const series = event?.recurrence_rule ? ', recurring series' : '';
+  const receipt = action.success ? (action.output ?? 'OK') : `failed: ${action.input.title}`;
+  const line = receipt.replace(/\s+/g, ' ').slice(0, MAX_BOT_ACTION_CHARS);
+  return `[${action.name} event_id=${action.input.event_id}${when}${series}] ${line}`;
+}
+
+/**
+ * The bot's own calls, one bounded line each and outside the run's budget, so a long delete list and
+ * the run's reads cannot crowd each other out; then the run's results.
+ */
+function evidenceBlock(botActions: readonly ToolEvidence[], tools: readonly ToolEvidence[]): string {
+  if (botActions.length === 0) return toolResultsBlock(tools);
+  const done = neutralizeBlockTags(botActions.map(botActionLine).join('\n'));
+  return tools.length === 0 ? done : `${done}\n${toolResultsBlock(tools)}`;
 }
 
 /**
@@ -401,8 +433,9 @@ export async function validateResponse(
   // Every check above is local and needs no time; only the model verdict does.
   if (!canAskModel) return { verdict: 'unavailable', cause: 'budget_expired' };
 
-  const toolCallsSummary =
-    input.tools.length > 0 ? input.tools.map((tool) => tool.name).join(', ') : '(none — no tools were called)';
+  const botActions = input.botActions ?? [];
+  const calls = [...botActions, ...input.tools].map((tool) => tool.name);
+  const toolCallsSummary = calls.length > 0 ? calls.join(', ') : '(none — no tools were called)';
   const userProfile = speaksOfTheCalendar(input, now) ? '' : input.userProfile;
 
   // User-influenced strings are wrapped in clearly-delimited XML-style tags.
@@ -421,7 +454,7 @@ export async function validateResponse(
     '</user_profile>',
     '',
     '<tool_results>',
-    toolResultsBlock(input.tools),
+    evidenceBlock(botActions, input.tools),
     '</tool_results>',
     '',
     '<assistant_response>',
