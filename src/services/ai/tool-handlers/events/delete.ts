@@ -21,9 +21,32 @@ import { GROUP_CONTEXT_REQUIRED, notApplied } from './results.ts';
 import type { DeleteEventInput } from './types.ts';
 
 /**
+ * The calendar owner whose accepted invitation a secretary's tap would decline, or null. The list
+ * names the meeting and not the calendar, so it is offered only in the secretary's private chat
+ * (by chat id: some entry points pass a group chat without the group flag), only without an answer
+ * of the secretary's own, and only when one managed calendar holds it (the author's counts). A
+ * group event is never offered: membership gained before the tap would turn the decline into a
+ * delete for everyone.
+ */
+function representedInvitee(ctx: AgentContext, event: CalendarEvent): number | null {
+  const actorId = ctx.user.telegram_id;
+  if (ctx.chatId !== actorId || event.owner_type === 'group') return null;
+  const participants = ctx.participantRepo?.getByEvent(event.id) ?? [];
+  if (participants.some((p) => p.user_id === actorId)) return null;
+  const managed = new Map(
+    ctx.secretary?.secretaryRepo.getActiveSecretaryFor(actorId).map((s) => [s.owner_id, s.permission]),
+  );
+  const theirs = participants.filter((p) => p.status === 'accepted' && managed.has(p.user_id));
+  if (theirs.length !== 1 || managed.has(event.user_id)) return null;
+  const inviteeId = theirs[0]!.user_id;
+  return managed.get(inviteeId) === 'write' ? inviteeId : null;
+}
+
+/**
  * The event a delete_event call from this user would reach, resolved the same way the delete
  * resolves it: the group calendar in a group, the user's own calendar, a calendar they are a
- * write secretary of, or an event they accepted (the delete then declines it).
+ * write secretary of, or an event accepted by them or by the owner of such a calendar (the delete
+ * then declines it).
  */
 function resolveDeleteTarget(ctx: AgentContext, eventId: number, now: number): DeleteTarget | null {
   const actorId = ctx.user.telegram_id;
@@ -52,7 +75,9 @@ function resolveDeleteTarget(ctx: AgentContext, eventId: number, now: number): D
     return target(ownersEvent, 'personal', ownerId);
   }
   const participant = ctx.participantRepo?.findByEventAndUser(eventId, actorId);
-  return participant?.status === 'accepted' ? target(ownersEvent, 'personal') : null;
+  if (participant?.status === 'accepted') return target(ownersEvent, 'personal');
+  const invitee = representedInvitee(ctx, ownersEvent);
+  return invitee === null ? null : target(ownersEvent, 'personal', invitee);
 }
 
 /**
@@ -254,5 +279,11 @@ export async function handleDeleteEvent(ctx: AgentContext, input: DeleteEventInp
   const event = ctx.eventService.getEvent(input.event_id, userId);
   if (event) return deleteOwnEvent(ctx, input, userId, event);
   const declined = await declineAcceptedEvent(ctx, input.event_id, userId);
-  return declined ?? notApplied(`Event ${input.event_id} not found or not owned by you.`);
+  if (declined) return declined;
+  if (ctx.participantRepo?.findByEventAndUser(input.event_id, userId)?.status === 'declined') {
+    return notApplied(
+      `Event ${input.event_id} is already removed from this calendar: the invitation was declined earlier, so there is nothing left to delete.`,
+    );
+  }
+  return notApplied(`Event ${input.event_id} not found or not owned by you.`);
 }

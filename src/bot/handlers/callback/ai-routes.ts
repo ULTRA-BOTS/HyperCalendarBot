@@ -12,6 +12,7 @@ import {
 import {
   approveDeletes,
   chooseTargets,
+  consumeDeleteApproval,
   type DeleteTarget,
   deleteReportForAgent,
   takeDeleteConfirmation,
@@ -325,6 +326,8 @@ export function registerAiRoutes(dispatch: CallbackDispatch, deps: CallbackRoute
         scope: target.scope,
         ...(target.ownerId !== undefined && { owner_id: target.ownerId }),
       });
+      // A tap approves one attempt: a delete that did not run must not leave its approval behind.
+      consumeDeleteApproval(user.telegram_id, chatId, target.eventId);
       (result.success ? deleted : failed).push(target);
     }
     const kept = targets.filter((target) => !chosen.includes(target));
