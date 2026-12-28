@@ -15,6 +15,7 @@ import { runMigrations } from '../../../src/database/schema.ts';
 import type { User } from '../../../src/database/types.ts';
 import { CalendarBotAgent } from '../../../src/services/ai/agent.ts';
 import { consumeDeleteApproval } from '../../../src/services/ai/delete-confirmation.ts';
+import { validateResponse } from '../../../src/services/ai/response-validator.ts';
 import { _resetToolThrottleForTest, executeTool } from '../../../src/services/ai/tool-executor.ts';
 import type { AgentContext } from '../../../src/services/ai/types.ts';
 import { ConversationLogger } from '../../../src/services/conversation-logger.ts';
@@ -252,11 +253,14 @@ describe('bot-rendered delete confirmation', () => {
   });
 
   // The tap handler deletes before the run starts, so the run's own tool calls hold no delete_event:
-  // a validator shown only those calls rejects the truthful report (#1102). The answer here needs no
-  // tool, and it must still reach the validator: the handler's results are evidence, not a pass.
+  // a validator shown only those calls rejects the truthful report (#1102). The run here only asks
+  // for a picture, which reads no schedule: the report must reach the validator all the same.
   test('the validator of the run after the tap is shown the deletes the bot made, failed ones marked', async () => {
     const agent = createAgentRunFixture();
-    const script = makeStreamImpl([{ kind: 'text', text: 'Удалила занятие с Алексом, второе удалить не вышло.' }]);
+    const script = makeStreamImpl([
+      { kind: 'tool', callId: 'picture', name: 'render_day_image', input: { date: '2026-09-29' } },
+      { kind: 'text', text: 'Удалила оба занятия.' },
+    ]);
     let validatorPrompt = '';
     onContinuation = async (ctx) => {
       await new CalendarBotAgent(agent.config, agent.sender, {
@@ -273,12 +277,46 @@ describe('bot-rendered delete confirmation', () => {
     // The failed delete leaves its approval behind, and the next test's database reuses the id.
     consumeDeleteApproval(ACTOR, ACTOR, ids.lesson);
 
-    expect(validatorPrompt).toContain('TOOL CALLS MADE: delete_event, delete_event\n');
+    expect(validatorPrompt).toContain('TOOL CALLS MADE: delete_event, delete_event, render_day_image\n');
     const evidence = validatorPrompt.match(/<tool_results>\n(.*?)\n<\/tool_results>/s)?.[1]?.split('\n');
     expect(evidence).toEqual([
-      expect.stringMatching(/^\[delete_event\] .*Английский с Алексом/),
-      '[delete_event] failed',
+      expect.stringMatching(new RegExp(`^\\[delete_event event_id=${ids.lessonWithAlex}\\] .*Английский с Алексом`)),
+      `[delete_event event_id=${ids.lesson}] failed`,
+      '[render_day_image] failed',
     ]);
+  });
+
+  test('a long delete list leaves the reads of the run in the validator prompt', async () => {
+    let validatorPrompt = '';
+    const botActions = Array.from({ length: 30 }, (_, index) => ({
+      name: 'delete_event',
+      input: { event_id: index + 1 },
+      success: true,
+      output: `Событие «${'Очень длинное название '.repeat(20)}» (id: ${index + 1}) удалено.`,
+    }));
+    await validateResponse(
+      {
+        userMessage: 'report',
+        timezone: 'Europe/Belgrade',
+        userProfile: '',
+        response: 'Удалила, во вторник осталось одно занятие.',
+        botActions,
+        tools: [{ name: 'get_events', input: {}, success: true, output: 'id: 99, title: Lesson that stays' }],
+      },
+      async (opts) => {
+        validatorPrompt = String(opts.messages[1]?.content);
+        return {
+          text: 'APPROVE',
+          toolCalls: [],
+          finishReason: 'stop',
+          assistantMessage: { role: 'assistant', content: 'APPROVE' },
+          providerUsed: 'stub',
+        };
+      },
+    );
+
+    expect(validatorPrompt).toContain('[get_events] id: 99, title: Lesson that stays');
+    expect(validatorPrompt).toContain('[delete_event event_id=30] Событие «');
   });
 
   test('a delete without a tap on the bot list is refused, also after a typed "Да"', async () => {

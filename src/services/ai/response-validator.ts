@@ -45,6 +45,8 @@ const MAX_RESPONSE_CHARS = 2000;
 const MAX_TOOL_RESULT_CHARS = 600;
 /** Cap for all tool results shown to the validator together. */
 const MAX_TOOL_RESULTS_CHARS = 2400;
+/** Cap for one bot action's receipt; the event id in front of it survives the cut. */
+const MAX_BOT_ACTION_CHARS = 120;
 /**
  * Cap for the user's profile shown to the validator. The profile opens with the
  * saved-facts section, whose fact lines are held to MEMORY_SECTION_MAX_CHARS and
@@ -158,7 +160,7 @@ interface ValidationInput {
   tools: readonly ToolEvidence[];
   /**
    * Calls the bot itself made for this turn before the run (a tapped delete list). The model verdict
-   * sees them as evidence; the local checks above it judge the run's own `tools` only.
+   * sees them as evidence, and an answer that follows them is always given to it.
    */
   botActions?: readonly ToolEvidence[];
 }
@@ -190,7 +192,7 @@ function claimsCompleteOrEmptySchedule(response: string): boolean {
  */
 function isGroundedInRun(input: ValidationInput, now: Date): boolean {
   if (!hasSuccessfulScheduleRead(input.tools)) return false;
-  if (input.tools.some((tool) => isMutationTool(tool.name, tool.input))) return false;
+  if (input.botActions?.length || input.tools.some((tool) => isMutationTool(tool.name, tool.input))) return false;
   if (claimsCompletedWrite(input.response)) return false;
   const report = checkGrounding(input.response, input.tools, input.timezone, input.userMessage, now);
   aiLogger.info(
@@ -230,6 +232,23 @@ function toolResultsBlock(tools: readonly ToolEvidence[]): string {
       )
       .join('\n'),
   ).slice(0, MAX_TOOL_RESULTS_CHARS);
+}
+
+/**
+ * The bot's own calls, one bounded line each and outside the run's budget, so a long delete list and
+ * the run's reads cannot crowd each other out; then the run's results.
+ */
+function evidenceBlock(botActions: readonly ToolEvidence[], tools: readonly ToolEvidence[]): string {
+  if (botActions.length === 0) return toolResultsBlock(tools);
+  const done = neutralizeBlockTags(
+    botActions
+      .map((action) => {
+        const receipt = action.success ? (action.output ?? 'OK').slice(0, MAX_BOT_ACTION_CHARS) : 'failed';
+        return `[${action.name} event_id=${action.input.event_id}] ${receipt}`;
+      })
+      .join('\n'),
+  );
+  return tools.length === 0 ? done : `${done}\n${toolResultsBlock(tools)}`;
 }
 
 /**
@@ -294,6 +313,9 @@ function speaksOfTheCalendar(input: ModelValidationInput, now: Date): boolean {
  * failed, is no evidence for the day the prose talks about.
  */
 export function shouldValidateResponse(input: ValidationInput): boolean {
+  // A report of the bot's own writes is always checked: they are outside `tools`, so a run that only
+  // queued a picture would otherwise pass any claim about them.
+  if (input.botActions?.length) return true;
   if (input.tools.length === 0 || CALENDAR_WRITE_REFUSAL_PATTERNS.some((pattern) => pattern.test(input.response))) {
     return true;
   }
@@ -406,9 +428,9 @@ export async function validateResponse(
   // Every check above is local and needs no time; only the model verdict does.
   if (!canAskModel) return { verdict: 'unavailable', cause: 'budget_expired' };
 
-  const shownTools = input.botActions ? [...input.botActions, ...input.tools] : input.tools;
-  const toolCallsSummary =
-    shownTools.length > 0 ? shownTools.map((tool) => tool.name).join(', ') : '(none — no tools were called)';
+  const botActions = input.botActions ?? [];
+  const calls = [...botActions, ...input.tools].map((tool) => tool.name);
+  const toolCallsSummary = calls.length > 0 ? calls.join(', ') : '(none — no tools were called)';
   const userProfile = speaksOfTheCalendar(input, now) ? '' : input.userProfile;
 
   // User-influenced strings are wrapped in clearly-delimited XML-style tags.
@@ -427,7 +449,7 @@ export async function validateResponse(
     '</user_profile>',
     '',
     '<tool_results>',
-    toolResultsBlock(shownTools),
+    evidenceBlock(botActions, input.tools),
     '</tool_results>',
     '',
     '<assistant_response>',
