@@ -45,6 +45,14 @@ const DAY_OR_RARER_RULE = /FREQ=(?:DAILY|WEEKLY|MONTHLY|YEARLY)(?![A-Z])/i;
 // A second FREQ overrides the first in the parser, so one that reads as daily can run every second.
 const UNSAFE_RULE_PART = /FREQ=.*FREQ=|BY(?:HOUR|MINUTE|SECOND)=|INTERVAL=(?![1-9]\d*(?:;|\s|$))/is;
 
+/** Whether an occurrence still runs at `from` or starts later; an all-day one lasts through its date in `timezone`. */
+function isStillAhead(occurrence: EventOccurrence, allDay: boolean, from: Date, timezone: string): boolean {
+  if (!allDay) return Date.parse(occurrence.occurrence_end ?? occurrence.occurrence_start) > from.getTime();
+  const { first, endExclusive } = allDayDates(occurrence.occurrence_start, occurrence.occurrence_end, timezone);
+  const today = format(new TZDate(from, timezone), 'yyyy-MM-dd');
+  return endExclusive ? endExclusive > today : first >= today;
+}
+
 export interface FreeSlot {
   start: string;
   end: string;
@@ -344,12 +352,7 @@ export class EventService {
     const rule = series.recurrence_rule ?? '';
     if (!DAY_OR_RARER_RULE.test(rule) || UNSAFE_RULE_PART.test(rule)) return undefined;
     const fromMs = from.getTime();
-    const today = format(new TZDate(fromMs, timezone), 'yyyy-MM-dd');
-    const isAhead = (occurrence: EventOccurrence): boolean => {
-      if (series.all_day !== 1) return Date.parse(occurrence.occurrence_end ?? occurrence.occurrence_start) > fromMs;
-      const { first, endExclusive } = allDayDates(occurrence.occurrence_start, occurrence.occurrence_end, timezone);
-      return endExclusive ? endExclusive > today : first >= today;
-    };
+    const allDay = series.all_day === 1;
     const startUtc = new Date(fromMs - ALL_DAY_LOOKBACK_MS).toISOString();
     for (const windowMs of NEXT_OCCURRENCE_WINDOWS_MS) {
       const endMs = fromMs + windowMs;
@@ -357,7 +360,7 @@ export class EventService {
       for (const occurrence of this.expandTemplateForOverlap(series, startUtc, new Date(endMs).toISOString())) {
         const startMs = Date.parse(occurrence.occurrence_start);
         // A moved date is listed however far it went, so one past the window must wait for its turn.
-        if (startMs > endMs || !isAhead(occurrence)) continue;
+        if (startMs > endMs || !isStillAhead(occurrence, allDay, from, timezone)) continue;
         if (!next || startMs < Date.parse(next.occurrence_start)) next = occurrence;
       }
       if (next) return next;
