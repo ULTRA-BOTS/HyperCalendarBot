@@ -1,11 +1,13 @@
 // src/services/event/event-service.ts
 
+import { TZDate } from '@date-fns/tz';
+import { format } from 'date-fns';
 import type { AgendaRepository } from '../../database/repositories/agenda.repository.ts';
 import type { CreateOutcome, EventRepository } from '../../database/repositories/event.repository.ts';
 import type { GroupMemberRepository } from '../../database/repositories/group-member.repository.ts';
 import type { ParticipantRepository } from '../../database/repositories/participant.repository.ts';
 import type { CalendarEvent, CreateEventData, EventOccurrence, UpdateEventData } from '../../database/types.ts';
-import { getDayRangeUtc, getNDayRangeUtc, getWeekRangeUtc } from '../../utils/date.ts';
+import { allDayDates, getDayRangeUtc, getNDayRangeUtc, getWeekRangeUtc } from '../../utils/date.ts';
 import { logger } from '../../utils/logger.ts';
 import { computeEventDiff, snapshotFromCalendarEvent } from '../google/change-detection.ts';
 import type { ReminderMaterializer } from '../notification/materializer.ts';
@@ -26,6 +28,22 @@ import { expandRecurrence } from './recurrence.ts';
  * not a repeat but is still not saved silently (EventRepository.createUnlessDuplicate, `same_day`).
  */
 export const RECENT_DUPLICATE_WINDOW_MS = 10 * 60 * 1000;
+
+const DAY_MS = 24 * 60 * 60_000;
+/**
+ * Look-ahead windows for a series' next date, nearest first, so a frequent rule is never expanded
+ * for years; the last one is only reached by a sparse or finished series, which stays small in it.
+ */
+const NEXT_OCCURRENCE_WINDOWS_MS = [2 * DAY_MS, 40 * DAY_MS, 400 * DAY_MS, 100 * 366 * DAY_MS];
+/** An all-day date in a zone far from UTC can start this long before an instant that is still inside it. */
+const ALL_DAY_LOOKBACK_MS = 2 * DAY_MS;
+/**
+ * The next-date search expands only plain day-or-rarer rules. An imported .ics can also carry many
+ * dates a day (down to every second) or a broken interval that never advances: either hangs the bot.
+ */
+const DAY_OR_RARER_RULE = /FREQ=(?:DAILY|WEEKLY|MONTHLY|YEARLY)(?![A-Z])/i;
+// A second FREQ overrides the first in the parser, so one that reads as daily can run every second.
+const UNSAFE_RULE_PART = /FREQ=.*FREQ=|BY(?:HOUR|MINUTE|SECOND)=|INTERVAL=(?![1-9]\d*(?:;|\s|$))/is;
 
 export interface FreeSlot {
   start: string;
@@ -315,6 +333,36 @@ export class EventService {
     const { fromUtc, toUtc } = recurrenceExpansionRange(template, startUtc, endUtc);
     const expanded = expandRecurrence(template, exceptions, fromUtc, toUtc);
     return [...expanded, ...movedExceptionOccurrences(template, exceptions, expanded)];
+  }
+
+  /**
+   * The earliest occurrence of a series still running at `from` or ahead of it, moved ones included
+   * and cancelled ones skipped; null when none is left, undefined for a rule that is not expanded.
+   * An all-day occurrence lasts through its calendar date in `timezone`.
+   */
+  getNextOccurrence(series: CalendarEvent, from: Date, timezone: string): EventOccurrence | null | undefined {
+    const rule = series.recurrence_rule ?? '';
+    if (!DAY_OR_RARER_RULE.test(rule) || UNSAFE_RULE_PART.test(rule)) return undefined;
+    const fromMs = from.getTime();
+    const today = format(new TZDate(fromMs, timezone), 'yyyy-MM-dd');
+    const isAhead = (occurrence: EventOccurrence): boolean => {
+      if (series.all_day !== 1) return Date.parse(occurrence.occurrence_end ?? occurrence.occurrence_start) > fromMs;
+      const { first, endExclusive } = allDayDates(occurrence.occurrence_start, occurrence.occurrence_end, timezone);
+      return endExclusive ? endExclusive > today : first >= today;
+    };
+    const startUtc = new Date(fromMs - ALL_DAY_LOOKBACK_MS).toISOString();
+    for (const windowMs of NEXT_OCCURRENCE_WINDOWS_MS) {
+      const endMs = fromMs + windowMs;
+      let next: EventOccurrence | null = null;
+      for (const occurrence of this.expandTemplateForOverlap(series, startUtc, new Date(endMs).toISOString())) {
+        const startMs = Date.parse(occurrence.occurrence_start);
+        // A moved date is listed however far it went, so one past the window must wait for its turn.
+        if (startMs > endMs || !isAhead(occurrence)) continue;
+        if (!next || startMs < Date.parse(next.occurrence_start)) next = occurrence;
+      }
+      if (next) return next;
+    }
+    return null;
   }
 
   getFreeSlots(userId: number, date: Date, timezone: string): FreeSlot[] {

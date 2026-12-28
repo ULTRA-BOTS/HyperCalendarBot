@@ -1,7 +1,7 @@
 // delete_event and the ask_user delete confirmation: the bot, not the model, lists the events and
 // owns the buttons; a delete only runs after that confirmation (or for an event this run created).
 import { t, toLang } from '../../../../config/constants.ts';
-import type { CalendarEvent } from '../../../../database/types.ts';
+import type { CalendarEvent, EventOccurrence } from '../../../../database/types.ts';
 import { logger } from '../../../../utils/logger.ts';
 import {
   consumeDeleteApproval,
@@ -20,6 +20,16 @@ import { eventToSummary, recordChangedDay } from './presentation.ts';
 import { GROUP_CONTEXT_REQUIRED, notApplied } from './results.ts';
 import type { DeleteEventInput } from './types.ts';
 
+/** A rule the expander rejects must not stop the delete: that series is listed by its first date. */
+function nextOccurrenceOf(ctx: AgentContext, series: CalendarEvent, now: number): EventOccurrence | null | undefined {
+  try {
+    return ctx.eventService.getNextOccurrence(series, new Date(now), ctx.user.timezone);
+  } catch (err) {
+    logger.warn({ err, eventId: series.id }, 'Cannot expand the series for the delete list');
+    return undefined;
+  }
+}
+
 /**
  * The event a delete_event call from this user would reach, resolved the same way the delete
  * resolves it: the group calendar in a group, the user's own calendar, a calendar they are a
@@ -27,17 +37,26 @@ import type { DeleteEventInput } from './types.ts';
  */
 function resolveDeleteTarget(ctx: AgentContext, eventId: number, now: number): DeleteTarget | null {
   const actorId = ctx.user.telegram_id;
-  const target = (event: CalendarEvent, scope: DeleteTarget['scope'], ownerId?: number): DeleteTarget => ({
-    eventId: event.id,
-    scope,
-    ...(ownerId !== undefined && { ownerId }),
-    title: event.title,
-    startAt: event.start_at,
-    endAt: event.end_at,
-    allDay: event.all_day === 1,
-    recurring: event.recurrence_rule !== null,
-    past: isPastEvent(event, now),
-  });
+  const target = (event: CalendarEvent, scope: DeleteTarget['scope'], ownerId?: number): DeleteTarget => {
+    const rule = event.recurrence_rule;
+    // A series is listed by its next date: its first one is history, and a delete takes every later date too.
+    const next = rule === null ? null : nextOccurrenceOf(ctx, event, now);
+    // A searched rule with an end and no date ahead is over, so only "including past" may delete it.
+    const over = rule !== null && next === null && /(?:UNTIL|COUNT)=/i.test(rule);
+    return {
+      eventId: event.id,
+      scope,
+      ...(ownerId !== undefined && { ownerId }),
+      title: event.title,
+      startAt: next ? next.occurrence_start : event.start_at,
+      endAt: next ? next.occurrence_end : event.end_at,
+      allDay: event.all_day === 1,
+      recurring: rule !== null,
+      noNextDate: rule !== null && !next,
+      declines: false,
+      past: over || isPastEvent(event, now),
+    };
+  };
   if (ctx.isGroup && ctx.groupChatId !== undefined) {
     const groupEvent = ctx.eventService.getEventForGroup(eventId, ctx.groupChatId);
     if (groupEvent) return target(groupEvent, 'group');
@@ -52,7 +71,7 @@ function resolveDeleteTarget(ctx: AgentContext, eventId: number, now: number): D
     return target(ownersEvent, 'personal', ownerId);
   }
   const participant = ctx.participantRepo?.findByEventAndUser(eventId, actorId);
-  return participant?.status === 'accepted' ? target(ownersEvent, 'personal') : null;
+  return participant?.status === 'accepted' ? { ...target(ownersEvent, 'personal'), declines: true } : null;
 }
 
 /**
