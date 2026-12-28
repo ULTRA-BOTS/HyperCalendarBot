@@ -279,7 +279,7 @@ describe('bot-rendered delete confirmation', () => {
       expect.stringMatching(
         new RegExp(`^\\[delete_event event_id=${ids.lessonWithAlex}, 2026-09-29 12:30\\] .*Английский с Алексом`),
       ),
-      `[delete_event event_id=${ids.lesson}] failed`,
+      `[delete_event event_id=${ids.lesson}] failed: Английский`,
     ]);
   });
 

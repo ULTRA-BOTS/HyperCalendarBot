@@ -237,16 +237,16 @@ function toolResultsBlock(tools: readonly ToolEvidence[]): string {
 
 /**
  * One call of the bot as one line: the event's id, local start and series mark in front, then its
- * receipt without line breaks, so a title cannot pose as another call's line.
+ * receipt, or the title of an event it failed on. No line breaks, so a title cannot pose as another
+ * call's line. An all-day event gets no date: its summary date shifts west of UTC.
  */
 function botActionLine(action: ToolEvidence): string {
   const event = extractEventSummaries(action.data)?.[0];
-  const when = event ? `, ${event.date}${event.time ? ` ${event.time}` : ''}` : '';
+  const when = !event ? '' : event.all_day ? ', all day' : `, ${event.date} ${event.time}`;
   const series = event?.recurrence_rule ? ', recurring series' : '';
-  const receipt = action.success
-    ? (action.output ?? 'OK').replace(/\s+/g, ' ').slice(0, MAX_BOT_ACTION_CHARS)
-    : 'failed';
-  return `[${action.name} event_id=${action.input.event_id}${when}${series}] ${receipt}`;
+  const receipt = action.success ? (action.output ?? 'OK') : `failed: ${action.input.title}`;
+  const line = receipt.replace(/\s+/g, ' ').slice(0, MAX_BOT_ACTION_CHARS);
+  return `[${action.name} event_id=${action.input.event_id}${when}${series}] ${line}`;
 }
 
 /**
