@@ -156,6 +156,11 @@ interface ValidationInput {
   timezone: string;
   /** Every tool call of this run with the result it returned, in call order. */
   tools: readonly ToolEvidence[];
+  /**
+   * Calls the bot itself made for this turn before the run (a tapped delete list). The model verdict
+   * sees them as evidence; the local checks above it judge the run's own `tools` only.
+   */
+  botActions?: readonly ToolEvidence[];
 }
 
 /** The model verdict also weighs what the agent was told about the user, not only this run's tools. */
@@ -401,8 +406,9 @@ export async function validateResponse(
   // Every check above is local and needs no time; only the model verdict does.
   if (!canAskModel) return { verdict: 'unavailable', cause: 'budget_expired' };
 
+  const shownTools = input.botActions ? [...input.botActions, ...input.tools] : input.tools;
   const toolCallsSummary =
-    input.tools.length > 0 ? input.tools.map((tool) => tool.name).join(', ') : '(none — no tools were called)';
+    shownTools.length > 0 ? shownTools.map((tool) => tool.name).join(', ') : '(none — no tools were called)';
   const userProfile = speaksOfTheCalendar(input, now) ? '' : input.userProfile;
 
   // User-influenced strings are wrapped in clearly-delimited XML-style tags.
@@ -421,7 +427,7 @@ export async function validateResponse(
     '</user_profile>',
     '',
     '<tool_results>',
-    toolResultsBlock(input.tools),
+    toolResultsBlock(shownTools),
     '</tool_results>',
     '',
     '<assistant_response>',

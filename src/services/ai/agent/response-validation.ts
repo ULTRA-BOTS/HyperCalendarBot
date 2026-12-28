@@ -145,6 +145,7 @@ export async function settleFinalResponse(env: TurnEnv, state: TurnState): Promi
     userMessage: ctx.messageText,
     timezone: ctx.user.timezone,
     tools: env.ledger.toolEvidence,
+    botActions: ctx.botActions,
     response: state.pendingResponseText.trim(),
   };
 

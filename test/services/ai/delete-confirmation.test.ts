@@ -13,6 +13,8 @@ import { NotificationPreferencesRepository } from '../../../src/database/reposit
 import { UserRepository } from '../../../src/database/repositories/user.repository.ts';
 import { runMigrations } from '../../../src/database/schema.ts';
 import type { User } from '../../../src/database/types.ts';
+import { CalendarBotAgent } from '../../../src/services/ai/agent.ts';
+import { consumeDeleteApproval } from '../../../src/services/ai/delete-confirmation.ts';
 import { _resetToolThrottleForTest, executeTool } from '../../../src/services/ai/tool-executor.ts';
 import type { AgentContext } from '../../../src/services/ai/types.ts';
 import { ConversationLogger } from '../../../src/services/conversation-logger.ts';
@@ -23,6 +25,7 @@ import { createVoiceSender } from '../../../src/services/voice/voice-sender.ts';
 import type { ImageRenderJob } from '../../../src/worker/image-render.queue.ts';
 import { makeImageDelivery } from '../../fixtures/image-delivery.ts';
 import { png } from '../../fixtures/png.ts';
+import { createAgentRunFixture, isValidatorCall, makeStreamImpl } from './agent-run-helpers.ts';
 
 // Replay of 2026-09-27 (synthetic ids): on Sunday night the user asked to cancel "all English on
 // Tuesday". The model listed two PAST Tuesdays and the two lessons of the coming Tuesday, printed
@@ -246,6 +249,36 @@ describe('bot-rendered delete confirmation', () => {
 
     expect(rendered).toEqual(['2026-09-29']);
     expect(output).toContain('2026-09-29');
+  });
+
+  // The tap handler deletes before the run starts, so the run's own tool calls hold no delete_event:
+  // a validator shown only those calls rejects the truthful report (#1102). The answer here needs no
+  // tool, and it must still reach the validator: the handler's results are evidence, not a pass.
+  test('the validator of the run after the tap is shown the deletes the bot made, failed ones marked', async () => {
+    const agent = createAgentRunFixture();
+    const script = makeStreamImpl([{ kind: 'text', text: 'Удалила занятие с Алексом, второе удалить не вышло.' }]);
+    let validatorPrompt = '';
+    onContinuation = async (ctx) => {
+      await new CalendarBotAgent(agent.config, agent.sender, {
+        streamImpl: async (opts, callbacks) => {
+          if (isValidatorCall(opts)) validatorPrompt = String(opts.messages[1]?.content);
+          return script.impl(opts, callbacks);
+        },
+      }).run(ctx);
+    };
+    const message = await askAll();
+    // Gone before the tap, so the handler's delete of it fails.
+    eventService.deleteEvent(ids.lesson, ACTOR);
+    await callbackHandler()(tap(message.buttons[0]!.data, message));
+    // The failed delete leaves its approval behind, and the next test's database reuses the id.
+    consumeDeleteApproval(ACTOR, ACTOR, ids.lesson);
+
+    expect(validatorPrompt).toContain('TOOL CALLS MADE: delete_event, delete_event\n');
+    const evidence = validatorPrompt.match(/<tool_results>\n(.*?)\n<\/tool_results>/s)?.[1]?.split('\n');
+    expect(evidence).toEqual([
+      expect.stringMatching(/^\[delete_event\] .*Английский с Алексом/),
+      '[delete_event] failed',
+    ]);
   });
 
   test('a delete without a tap on the bot list is refused, also after a typed "Да"', async () => {

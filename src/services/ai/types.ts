@@ -46,6 +46,7 @@ import type { StressDictionary } from '../voice/stress-dictionary.ts';
 import type { WeatherService } from '../weather/weather-service.ts';
 import type { RunIncidentReporter } from './agent/run-incident.ts';
 import type { DayReferenceSet } from './day-references.ts';
+import type { ToolEvidence } from './response-grounding.ts';
 import type { ToolSchemaMode } from './tool-schema-mode.ts';
 
 // ---------------------------------------------------------------------------
@@ -243,6 +244,8 @@ export interface AgentContext {
   callEndRequested?: boolean;
   /** Local 'YYYY-MM-DD' start days (ctx.user.timezone) of events created, updated or deleted in this run. */
   changedDays?: Set<string>;
+  /** Tool calls the bot made for this turn before the run (a tapped delete list), with their results. */
+  botActions?: readonly ToolEvidence[];
   supplementMode?: boolean;
   /** The exact auto-response text that was sent by the intent matcher. Passed to supplement AI explicitly. */
   supplementAutoResponse?: string;
