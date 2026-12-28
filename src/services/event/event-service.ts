@@ -356,13 +356,12 @@ export class EventService {
     const startUtc = new Date(fromMs - ALL_DAY_LOOKBACK_MS).toISOString();
     for (const windowMs of NEXT_OCCURRENCE_WINDOWS_MS) {
       const endMs = fromMs + windowMs;
-      let next: EventOccurrence | null = null;
-      for (const occurrence of this.expandTemplateForOverlap(series, startUtc, new Date(endMs).toISOString())) {
-        const startMs = Date.parse(occurrence.occurrence_start);
-        // A moved date is listed however far it went, so one past the window must wait for its turn.
-        if (startMs > endMs || !isStillAhead(occurrence, allDay, from, timezone)) continue;
-        if (!next || startMs < Date.parse(next.occurrence_start)) next = occurrence;
-      }
+      // A moved date is listed however far it went, so one past the window must wait for its turn.
+      const ahead = this.expandTemplateForOverlap(series, startUtc, new Date(endMs).toISOString()).filter(
+        (occurrence) =>
+          Date.parse(occurrence.occurrence_start) <= endMs && isStillAhead(occurrence, allDay, from, timezone),
+      );
+      const [next] = ahead.sort((a, b) => Date.parse(a.occurrence_start) - Date.parse(b.occurrence_start));
       if (next) return next;
     }
     return null;
