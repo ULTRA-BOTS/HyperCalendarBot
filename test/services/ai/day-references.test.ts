@@ -107,6 +107,27 @@ describe('what cannot be pinned imposes no constraint', () => {
     expect(resolveDayReferences(text, SUNDAY_NIGHT, TZ)).toBeNull();
   });
 
+  test('"после" and "через" before a time of day keep the named day (#627)', () => {
+    // Sun 2026-09-27 23:00 in Belgrade.
+    expect(allowed('Во вторник после обеда отмени английский')).toEqual(['2026-09-29']);
+    expect(allowed('в среду после работы встреча')).toEqual(['2026-09-30']);
+    expect(allowed('on Tuesday after lunch')).toEqual(['2026-09-29']);
+    expect(allowed('в среду через час после начала урока')).toEqual(['2026-09-30']);
+  });
+
+  test.each([
+    'после среды',
+    'через два дня',
+    'через 3 дня во вторник',
+    'через пару недель в четверг',
+    'после выходных в понедельник',
+    'после 10 октября в среду',
+    'after Wednesday',
+    'after the weekend on Monday',
+  ])('"после"/"через" before a day or period still opens: %s', (text) => {
+    expect(readDayContent(text, SUNDAY_NIGHT, TZ).kind).toBe('open');
+  });
+
   test('an explicit date alone or a period word opens; a bare time names nothing', () => {
     expect(readDayContent('5 октября встреча', SUNDAY_NIGHT, TZ).kind).toBe('open');
     expect(readDayContent('на следующей неделе созвон', SUNDAY_NIGHT, TZ).kind).toBe('open');
