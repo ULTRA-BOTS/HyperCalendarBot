@@ -23,6 +23,7 @@ const GROUPS: Readonly<Record<string, readonly string[]>> = {
     'get_user_info',
     'delete_contact',
   ],
+  places: ['resolve_place', 'manage_place', 'manage_place_role'],
   sharing: [
     'notify_participants',
     'share_event',
