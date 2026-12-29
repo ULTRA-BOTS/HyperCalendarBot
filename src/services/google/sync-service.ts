@@ -8,6 +8,7 @@ import type { GoogleCalendarRepository } from '../../database/repositories/googl
 import type { GoogleSyncRepository } from '../../database/repositories/google-sync.repository.ts';
 import type { ParticipantGoogleSyncRepository } from '../../database/repositories/participant-google-sync.repository.ts';
 import type { CalendarEvent, ParticipantGoogleSync } from '../../database/types.ts';
+import { storedInstantMs } from '../../utils/date.ts';
 import { syncLogger } from '../../utils/logger.ts';
 import type { EventChangeNotifier } from '../event/event-change-notifier.ts';
 import { type GoogleCalendarApi, googleGoneStatus } from './calendar-api.ts';
@@ -37,6 +38,59 @@ interface GoneParticipantCopyEvidence {
   new_google_event_id?: string;
 }
 
+/** Counters of one incremental pull, written to the log line that ends it. */
+export interface PullStats {
+  userId: number;
+  calendarId: string;
+  pages: number;
+  /** Items Google returned, tombstones included. */
+  items: number;
+  /** Events removed because Google reported them deleted. */
+  deleted: number;
+  /** Occurrences of a series cancelled because Google reported them deleted. */
+  occurrencesCancelled: number;
+  /** The user's own copies of someone else's event that were deleted in Google (a decline). */
+  participantCopiesDeleted: number;
+  /** Tombstones of events the bot has no live row for (its own deletions echoing back, foreign events). */
+  unmatchedTombstones: number;
+  /** Copies the bot pushed that were read as changed; their edits are not read back (#224). */
+  botCopiesSkipped: number;
+}
+
+/** Counters of one reconcile of a calendar against a complete Google read. */
+export interface ReconcileResult {
+  userId: number;
+  calendarId: string;
+  /** Live events of the user linked to a Google event of this calendar. */
+  tracked: number;
+  /** Events the complete read listed. */
+  listed: number;
+  removed: number;
+  skippedPending: number;
+  skippedFresh: number;
+  /** The removal was not applied because it would have emptied most of the calendar. */
+  refused: boolean;
+}
+
+type GoogleDeleteReason = 'cancelled_in_google' | 'absent_in_full_list';
+
+/** A reconcile never removes more than half of a calendar's linked events at once once this many are missing. */
+const RECONCILE_REFUSE_MIN = 3;
+
+/** An event that has ended needs no message to its participants when it disappears from Google. */
+function eventIsOver(event: CalendarEvent): boolean {
+  if (event.recurrence_rule) return false;
+  return storedInstantMs(event.end_at ?? event.start_at) < Date.now();
+}
+
+/** The UTC instant Google's `originalStartTime` of an occurrence names, as an ISO string. */
+function occurrenceStartIso(time: GoogleEvent['originalStartTime']): string | null {
+  const value = time?.dateTime ?? time?.date;
+  if (!value) return null;
+  const ms = Date.parse(value);
+  return Number.isNaN(ms) ? null : new Date(ms).toISOString();
+}
+
 export class SyncService {
   constructor(
     private db: Database,
@@ -50,7 +104,14 @@ export class SyncService {
     private participantHandlerDeps?: ParticipantHandlerDeps,
   ) {}
 
+  /**
+   * A full read of the calendar: imports what the bot does not have yet and stores the sync token the
+   * next pulls continue from. Because it also runs after Google expired the old token (410), it ends
+   * by removing the events this read no longer lists: the deletions the lost delta carried.
+   */
   async initialSync(api: GoogleCalendarApi, userId: number, calendarId: string): Promise<number> {
+    const readStartedAt = Date.now();
+    const live = new Set<string>();
     let pageToken: string | undefined;
     let nextSyncToken: string | null = null;
     let totalImported = 0;
@@ -60,8 +121,9 @@ export class SyncService {
 
       const insertBatch = this.db.transaction(() => {
         for (const gEvent of result.events) {
-          if (gEvent.extendedProperties?.private?.hypercalendarbot_event_id) continue;
           if (gEvent.status === 'cancelled') continue;
+          if (gEvent.id) live.add(gEvent.id);
+          if (gEvent.extendedProperties?.private?.hypercalendarbot_event_id) continue;
 
           const local = googleToLocal(gEvent as GoogleEvent, userId, calendarId);
           this.eventRepo.insertSyncedEvent({
@@ -94,9 +156,17 @@ export class SyncService {
     }
 
     syncLogger.info({ userId, calendarId, totalImported }, 'Initial sync completed');
+    await this.removeEventsAbsentFromList(userId, calendarId, cal?.is_primary === 1, live, readStartedAt);
     return totalImported;
   }
 
+  /**
+   * Applies every change since the stored sync token. Google splits a long delta into pages read with
+   * the same sync token; only the last page carries the next token, stored after every page was
+   * applied. A failure on any page keeps the old token, so the next pull reads the whole delta again
+   * (a deletion already applied then finds no live row and changes nothing). Every pull ends with one
+   * counter line, a failed one with the counters reached so far.
+   */
   async incrementalPull(api: GoogleCalendarApi, userId: number, calendarId: string): Promise<void> {
     const cal = this.calendarRepo.getCalendarByGoogleId(userId, calendarId);
     if (!cal?.sync_token) {
@@ -104,34 +174,56 @@ export class SyncService {
       return;
     }
 
+    const primaryCalendar = cal.is_primary === 1;
+    const stats: PullStats = {
+      userId,
+      calendarId,
+      pages: 0,
+      items: 0,
+      deleted: 0,
+      occurrencesCancelled: 0,
+      participantCopiesDeleted: 0,
+      unmatchedTombstones: 0,
+      botCopiesSkipped: 0,
+    };
+    let pageToken: string | undefined;
+    let nextSyncToken: string | null = null;
     try {
-      const result = await api.listEvents(calendarId, { syncToken: cal.sync_token });
+      do {
+        const result = await api.listEvents(calendarId, { syncToken: cal.sync_token, pageToken });
+        stats.pages++;
+        stats.items += result.events.length;
 
-      for (const gEvent of result.events) {
-        if (gEvent.extendedProperties?.private?.hypercalendarbot_event_id) continue;
-
-        if (gEvent.status === 'cancelled') {
-          await this.handleDeletedEvent(userId, calendarId, gEvent.id!);
-        } else {
-          await this.handleUpdatedOrNewEvent(userId, calendarId, gEvent as GoogleEvent);
+        for (const gEvent of result.events) {
+          if (gEvent.status === 'cancelled') {
+            await this.handleDeletedEvent(userId, calendarId, gEvent as GoogleEvent, primaryCalendar, stats);
+          } else if (gEvent.extendedProperties?.private?.hypercalendarbot_event_id) {
+            stats.botCopiesSkipped++;
+          } else {
+            await this.handleUpdatedOrNewEvent(userId, calendarId, gEvent as GoogleEvent);
+          }
         }
-      }
 
-      if (result.nextSyncToken) {
-        this.calendarRepo.updateSyncToken(cal.id, result.nextSyncToken);
-      }
-
-      syncLogger.info({ userId, calendarId, changes: result.events.length }, 'Incremental pull completed');
+        pageToken = result.nextPageToken ?? undefined;
+        nextSyncToken = result.nextSyncToken;
+      } while (pageToken);
     } catch (err: unknown) {
       const error = err as { code?: number };
       if (error.code === 410) {
-        syncLogger.warn({ userId, calendarId }, 'Sync token expired, falling back to full sync');
+        syncLogger.warn(stats, 'Sync token expired, falling back to full sync');
         this.calendarRepo.updateSyncToken(cal.id, null);
         await this.initialSync(api, userId, calendarId);
         return;
       }
+      syncLogger.error({ ...stats, err }, 'Google pull failed');
       throw err;
     }
+
+    if (nextSyncToken) {
+      this.calendarRepo.updateSyncToken(cal.id, nextSyncToken);
+    }
+
+    syncLogger.info(stats, 'Google pull applied');
   }
 
   async pushEvent(
@@ -191,28 +283,197 @@ export class SyncService {
     return googleMs > localMs ? 'keep_google' : 'keep_local';
   }
 
-  private async handleDeletedEvent(userId: number, calendarId: string, googleEventId: string): Promise<void> {
-    const existing = this.eventRepo.findByGoogleEventId(userId, calendarId, googleEventId);
+  /**
+   * Applies one tombstone (status=cancelled) of a delta. Google keeps the whole body of a deleted
+   * event, including the marker of a copy the bot pushed, so a tombstone is recognised by its status
+   * alone. The row is found through the primary-calendar alias (the bot stores no calendar id for what
+   * it pushed). A cancelled occurrence of a series cancels that occurrence only.
+   */
+  private async handleDeletedEvent(
+    userId: number,
+    calendarId: string,
+    gEvent: GoogleEvent,
+    primaryCalendar: boolean,
+    stats: PullStats,
+  ): Promise<void> {
+    const googleEventId = gEvent.id;
+    if (!googleEventId) {
+      stats.unmatchedTombstones++;
+      return;
+    }
+    const existing = this.eventRepo.findByGoogleEventId(userId, calendarId, googleEventId, { primaryCalendar });
 
     if (existing) {
-      if (this.changeNotifier) {
-        await this.changeNotifier.onEventDeleted({ event: existing, source: 'google_sync' });
-      }
-      this.eventRepo.remove(existing.id, userId);
-      this.syncRepo.logSync({
-        user_id: userId,
-        event_id: existing.id,
-        google_event_id: googleEventId,
-        direction: 'pull',
-        action: 'delete',
-      });
+      await this.removeEventGoneFromGoogle(existing, 'cancelled_in_google', !eventIsOver(existing));
+      stats.deleted++;
       return;
+    }
+
+    if (gEvent.recurringEventId) {
+      const outcome = this.cancelOccurrenceDeletedInGoogle(userId, calendarId, gEvent, primaryCalendar);
+      if (outcome === 'cancelled') {
+        stats.occurrencesCancelled++;
+        return;
+      }
+      if (outcome === 'already_cancelled') return;
     }
 
     const participantSync = this.participantSyncRepo?.getByUserAndGoogleEventId(userId, googleEventId);
     if (participantSync && this.participantHandlerDeps) {
       await handleParticipantDelete(userId, participantSync, this.participantHandlerDeps);
+      stats.participantCopiesDeleted++;
+      return;
     }
+    stats.unmatchedTombstones++;
+  }
+
+  /**
+   * Removes an event whose Google copy is gone and leaves a durable receipt in sync_log. The notifier
+   * reads the participants and open invitations before its first await (see onEventDeleted), so it is
+   * started first and the row is removed right after, as EventService.deleteEvent does. The removal and
+   * the receipt come before any message goes out: a retry finds no live row, so nothing is sent twice.
+   */
+  private async removeEventGoneFromGoogle(
+    event: CalendarEvent,
+    reason: GoogleDeleteReason,
+    notifyParticipants: boolean,
+  ): Promise<void> {
+    const notified = this.changeNotifier
+      ?.onEventDeleted({ event, source: 'google_sync', notifyParticipants })
+      .catch((err: unknown) => {
+        syncLogger.error({ err, eventId: event.id }, 'EventChangeNotifier.onEventDeleted failed for a Google deletion');
+      });
+    this.db.transaction(() => {
+      this.eventRepo.remove(event.id, event.user_id);
+      this.syncRepo.logSync({
+        user_id: event.user_id,
+        event_id: event.id,
+        google_event_id: event.google_event_id ?? undefined,
+        direction: 'pull',
+        action: 'delete',
+        details: JSON.stringify({ reason, notified_participants: notifyParticipants }),
+      });
+    })();
+    await notified;
+  }
+
+  /**
+   * A deleted occurrence of a series becomes a cancelled recurrence exception, the same row
+   * EventService.cancelOccurrence writes for a deletion made in the bot. Idempotent: an occurrence
+   * that is already cancelled stays one exception.
+   */
+  private cancelOccurrenceDeletedInGoogle(
+    userId: number,
+    calendarId: string,
+    gEvent: GoogleEvent,
+    primaryCalendar: boolean,
+  ): 'cancelled' | 'already_cancelled' | 'no_series' {
+    const original = occurrenceStartIso(gEvent.originalStartTime);
+    if (!gEvent.recurringEventId || !original) return 'no_series';
+    const series = this.eventRepo.findByGoogleEventId(userId, calendarId, gEvent.recurringEventId, { primaryCalendar });
+    if (!series?.recurrence_rule) return 'no_series';
+
+    const originalMs = Date.parse(original);
+    const exception = this.eventRepo
+      .getExceptions(series.id)
+      .find(
+        (candidate) => candidate.original_start_at !== null && Date.parse(candidate.original_start_at) === originalMs,
+      );
+    if (exception?.is_cancelled) return 'already_cancelled';
+
+    this.db.transaction(() => {
+      if (exception) {
+        this.eventRepo.cancelException(exception.id);
+      } else {
+        this.eventRepo.createException(series.id, {
+          user_id: series.user_id,
+          title: series.title,
+          start_at: original,
+          timezone: series.timezone,
+          original_start_at: original,
+          is_cancelled: true,
+        });
+      }
+      this.syncRepo.logSync({
+        user_id: userId,
+        event_id: series.id,
+        google_event_id: gEvent.id ?? undefined,
+        direction: 'pull',
+        action: 'delete',
+        details: JSON.stringify({ reason: 'occurrence_cancelled_in_google', original_start_at: original }),
+      });
+    })();
+    return 'cancelled';
+  }
+
+  /**
+   * Removes the events of one calendar whose Google copy a full read no longer lists. It repairs the
+   * deletions an earlier pull missed (the delta that carried them is gone for good) without touching
+   * the sync token. Throws when the read fails, and removes nothing then.
+   */
+  async reconcileDeletions(api: GoogleCalendarApi, userId: number, calendarId: string): Promise<ReconcileResult> {
+    const cal = this.calendarRepo.getCalendarByGoogleId(userId, calendarId);
+    const startedAt = Date.now();
+    const live = new Set<string>();
+    let pageToken: string | undefined;
+    do {
+      const result = await api.listEvents(calendarId, { pageToken });
+      for (const gEvent of result.events) {
+        if (gEvent.id && gEvent.status !== 'cancelled') live.add(gEvent.id);
+      }
+      pageToken = result.nextPageToken ?? undefined;
+    } while (pageToken);
+    return this.removeEventsAbsentFromList(userId, calendarId, cal?.is_primary === 1, live, startedAt);
+  }
+
+  /**
+   * `live` is every id a complete read of the calendar listed, `readStartedAt` when that read began.
+   * Kept: an event with a local edit waiting to be pushed (its push decides), and one whose last sync
+   * is newer than the read (its Google copy may simply have been created after the list was taken).
+   * Refused: more than half of the tracked events (at least three) missing at once, which points at a
+   * wrong read, not at a user who deleted that much; the counts are logged at error level.
+   */
+  private async removeEventsAbsentFromList(
+    userId: number,
+    calendarId: string,
+    primaryCalendar: boolean,
+    live: ReadonlySet<string>,
+    readStartedAt: number,
+  ): Promise<ReconcileResult> {
+    const tracked = this.eventRepo.findLinkedToGoogleCalendar(userId, calendarId, primaryCalendar);
+    const result: ReconcileResult = {
+      userId,
+      calendarId,
+      tracked: tracked.length,
+      listed: live.size,
+      removed: 0,
+      skippedPending: 0,
+      skippedFresh: 0,
+      refused: false,
+    };
+    const gone: CalendarEvent[] = [];
+    for (const event of tracked) {
+      if (!event.google_event_id || live.has(event.google_event_id)) continue;
+      if (event.sync_status === 'pending_push') {
+        result.skippedPending++;
+      } else if (storedInstantMs(event.last_synced_at ?? event.created_at) > readStartedAt) {
+        result.skippedFresh++;
+      } else {
+        gone.push(event);
+      }
+    }
+
+    if (gone.length >= RECONCILE_REFUSE_MIN && gone.length * 2 > tracked.length) {
+      result.refused = true;
+      syncLogger.error(result, 'Google reconcile refused');
+      return result;
+    }
+    for (const event of gone) {
+      await this.removeEventGoneFromGoogle(event, 'absent_in_full_list', false);
+      result.removed++;
+    }
+    syncLogger.info(result, 'Google reconcile applied');
+    return result;
   }
 
   private async handleUpdatedOrNewEvent(userId: number, calendarId: string, gEvent: GoogleEvent): Promise<void> {

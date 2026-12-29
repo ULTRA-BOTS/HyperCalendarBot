@@ -233,6 +233,19 @@ describe('EventChangeNotifier.onEventDeleted', () => {
     expect(deleteJobs).toHaveLength(2);
   });
 
+  test('notifyParticipants=false sends no message but still removes the participants Google copies', async () => {
+    const participants = [makeParticipant(200), makeParticipant(300)];
+    const { deps, notifyUser, syncQueueAdd, deleteByEvent } = makeDeps({ participants });
+    const notifier = new EventChangeNotifier(deps as never);
+    await notifier.onEventDeleted({ event: makeEvent(), source: 'google_sync', notifyParticipants: false });
+    expect(notifyUser).not.toHaveBeenCalled();
+    expect(deleteByEvent).toHaveBeenCalledWith(1);
+    const deleteJobs = (syncQueueAdd.mock.calls as unknown[][]).filter(
+      (c) => (c[1] as { action?: string }).action === 'delete',
+    );
+    expect(deleteJobs).toHaveLength(2);
+  });
+
   test('source=bot → push delete to organizer GCal', async () => {
     const participants = [makeParticipant(200)];
     const { deps, syncQueueAdd } = makeDeps({ participants });
