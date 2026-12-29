@@ -18,6 +18,8 @@ function makeEventRepo(
       });
     },
     isParticipant: (_eventId: number, _userId: number) => false,
+    getVisibleRecurringTemplates: () => [],
+    getExceptions: () => [],
   };
 }
 
@@ -75,6 +77,8 @@ describe('ConflictService.checkConflicts', () => {
         { id: 10, title: 'Shared', start_at: '2026-03-20T09:30:00.000Z', end_at: '2026-03-20T10:30:00.000Z' },
       ],
       isParticipant: (eventId: number, userId: number) => eventId === 10 && userId === 100,
+      getVisibleRecurringTemplates: () => [],
+      getExceptions: () => [],
     };
     const userRepo = makeUserRepo({
       200: { telegram_id: 200, username: 'bob', first_name: 'Bob' },
@@ -119,6 +123,8 @@ describe('ConflictService.checkConflicts', () => {
         return [];
       },
       isParticipant: () => false,
+      getVisibleRecurringTemplates: () => [],
+      getExceptions: () => [],
     };
     const userRepo = makeUserRepo({ 200: { telegram_id: 200, username: 'bob', first_name: 'Bob' } });
     const svc = new ConflictService(eventRepo as never, userRepo as never);

@@ -11,12 +11,7 @@ import { computeEventDiff, snapshotFromCalendarEvent } from '../google/change-de
 import type { ReminderMaterializer } from '../notification/materializer.ts';
 import type { DomainEventBus } from '../scheduled/domain-event-bus.ts';
 import type { ChangeNotifierOptions, EventChangeNotifier } from './event-change-notifier.ts';
-import {
-  computeFreeSpans,
-  isWithinMembership,
-  movedExceptionOccurrences,
-  recurrenceExpansionRange,
-} from './free-slots.ts';
+import { computeFreeSpans, expandTemplateForOverlap, isWithinMembership } from './free-slots.ts';
 import { expandRecurrence } from './recurrence.ts';
 
 export interface FreeSlot {
@@ -284,10 +279,7 @@ export class EventService {
   }
 
   private expandTemplateForOverlap(template: CalendarEvent, startUtc: string, endUtc: string): EventOccurrence[] {
-    const exceptions = this.eventRepo.getExceptions(template.id);
-    const { fromUtc, toUtc } = recurrenceExpansionRange(template, startUtc, endUtc);
-    const expanded = expandRecurrence(template, exceptions, fromUtc, toUtc);
-    return [...expanded, ...movedExceptionOccurrences(template, exceptions, expanded)];
+    return expandTemplateForOverlap(template, this.eventRepo.getExceptions(template.id), startUtc, endUtc);
   }
 
   getFreeSlots(userId: number, date: Date, timezone: string): FreeSlot[] {

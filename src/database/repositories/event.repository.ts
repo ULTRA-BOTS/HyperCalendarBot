@@ -95,6 +95,16 @@ export const UNRESOLVED_PLACE = {
  */
 export const CLEARED_LOCATION = { location: null, ...UNRESOLVED_PLACE } as const satisfies UpdateEventData;
 
+/** Hides `e` from a requester (bound `?`) who is not its owner when it is private by event or owner default. */
+const REQUESTER_PRIVACY_SQL = `AND (
+          e.user_id = ?
+          OR COALESCE(
+            (SELECT visibility FROM event_visibility WHERE event_id = e.id),
+            (SELECT default_visibility FROM sharing_settings WHERE user_id = e.user_id),
+            'full'
+          ) != 'private'
+        )`;
+
 export class EventRepository {
   /**
    * Tables that `cascadeCleanupChildren` should wipe when a parent event
@@ -337,7 +347,14 @@ export class EventRepository {
       .all(userId, userId) as CalendarEvent[];
   }
 
-  getVisibleRecurringTemplates(userId: number): CalendarEvent[] {
+  /**
+   * With a `requesterId` other than `userId`, templates owned by someone else that are
+   * private (event or owner default) are hidden, matching findVisibleOverlapping.
+   */
+  getVisibleRecurringTemplates(userId: number, requesterId?: number): CalendarEvent[] {
+    const applyPrivacy = requesterId !== undefined && requesterId !== userId;
+    const params: number[] = [userId, userId, userId];
+    if (applyPrivacy) params.push(requesterId);
     return this.db
       .prepare(
         `
@@ -354,9 +371,10 @@ export class EventRepository {
             WHERE user_id = ? AND status = 'accepted'
           )
         )
+        ${applyPrivacy ? REQUESTER_PRIVACY_SQL : ''}
     `,
       )
-      .all(userId, userId, userId) as CalendarEvent[];
+      .all(...params) as CalendarEvent[];
   }
 
   getVisibleUpcoming(userId: number, limit = 10, now?: Date): CalendarEvent[] {
@@ -738,16 +756,7 @@ export class EventRepository {
 
   findVisibleOverlapping(userId: number, startUtc: string, endUtc: string, requesterId?: number): CalendarEvent[] {
     const applyPrivacy = requesterId !== undefined && requesterId !== userId;
-    const privacyClause = applyPrivacy
-      ? `AND (
-          e.user_id = ?
-          OR COALESCE(
-            (SELECT visibility FROM event_visibility WHERE event_id = e.id),
-            (SELECT default_visibility FROM sharing_settings WHERE user_id = e.user_id),
-            'full'
-          ) != 'private'
-        )`
-      : '';
+    const privacyClause = applyPrivacy ? REQUESTER_PRIVACY_SQL : '';
     const sql = `
       SELECT DISTINCT e.* FROM events e
       WHERE e.is_cancelled = 0 AND e.is_deleted = 0
@@ -769,7 +778,7 @@ export class EventRepository {
       ORDER BY julianday(e.start_at), e.id
     `;
     const params: (string | number)[] = [endUtc, startUtc, startUtc, userId, userId];
-    if (applyPrivacy) params.push(requesterId as number);
+    if (applyPrivacy) params.push(requesterId);
     return this.db.prepare(sql).all(...params) as CalendarEvent[];
   }
 
