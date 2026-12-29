@@ -835,3 +835,70 @@ describe('EventRepository.updateSyncFields column allowlist', () => {
     );
   });
 });
+
+describe('EventRepository Google push versioning', () => {
+  let db: Database;
+  let events: EventRepository;
+  const USER_ID = 123;
+
+  beforeEach(() => {
+    db = createTestDb();
+    events = new EventRepository(db);
+    new UserRepository(db).create({ telegram_id: USER_ID });
+  });
+
+  function createEvent(): CalendarEvent {
+    return events.create({ user_id: USER_ID, title: 'Sync', start_at: '2026-03-12T12:00:00Z', timezone: 'UTC' });
+  }
+
+  test('markPendingPush marks the row pending and advances sync_version on every call', () => {
+    const event = createEvent();
+    events.markPendingPush(event.id);
+    events.markPendingPush(event.id);
+    const after = events.findById(event.id, USER_ID);
+    expect(after?.sync_status).toBe('pending_push');
+    expect(after?.sync_version).toBe(event.sync_version + 2);
+  });
+
+  test('recordPush of the current version stores the copy and marks the row synced', () => {
+    const event = createEvent();
+    events.markPendingPush(event.id);
+    const pushed = events.findById(event.id, USER_ID);
+    if (!pushed) throw new Error('event missing');
+
+    expect(events.recordPush(event.id, pushed.sync_version, { google_event_id: 'g-1', google_etag: '"e1"' })).toBe(
+      true,
+    );
+    const after = events.findById(event.id, USER_ID);
+    expect(after?.sync_status).toBe('synced');
+    expect(after?.google_event_id).toBe('g-1');
+    expect(after?.google_etag).toBe('"e1"');
+    expect(after?.last_synced_at).not.toBeNull();
+  });
+
+  test('recordPush of an older version stores the copy but leaves the newer change pending', () => {
+    const event = createEvent();
+    events.markPendingPush(event.id);
+    const pushed = events.findById(event.id, USER_ID);
+    if (!pushed) throw new Error('event missing');
+    events.markPendingPush(event.id);
+
+    expect(events.recordPush(event.id, pushed.sync_version, { google_event_id: 'g-1', google_etag: '"e1"' })).toBe(
+      false,
+    );
+    const after = events.findById(event.id, USER_ID);
+    expect(after?.sync_status).toBe('pending_push');
+    expect(after?.google_event_id).toBe('g-1');
+  });
+
+  test('recordPush without a returned id keeps the stored Google id', () => {
+    const event = createEvent();
+    events.updateSyncFields(event.id, { google_event_id: 'g-keep' });
+    events.markPendingPush(event.id);
+    const pushed = events.findById(event.id, USER_ID);
+    if (!pushed) throw new Error('event missing');
+
+    events.recordPush(event.id, pushed.sync_version, { google_etag: '"e2"' });
+    expect(events.findById(event.id, USER_ID)?.google_event_id).toBe('g-keep');
+  });
+});

@@ -23,25 +23,14 @@ export function createPushScheduler(
     const syncState = syncRepo.getSyncState(userId);
     if (syncState?.status !== 'active') return;
 
-    let effectiveAction = action;
-
-    if (action === 'update') {
-      const event = eventRepo.findById(eventId, userId);
-      if (!event) return;
-      // Event was never pushed to Google — treat as create so sync-service can insert it
-      if (!event.google_event_id) effectiveAction = 'create';
-    }
+    // The push decides insert or update from the stored Google id when it runs, not from the action
+    if (action === 'update' && !eventRepo.findById(eventId, userId)) return;
 
     if (action !== 'delete') {
-      eventRepo.updateSyncFields(eventId, { sync_status: 'pending_push' });
+      eventRepo.markPendingPush(eventId);
     }
 
-    const jobData: GoogleSyncJobData = {
-      type: 'push-event',
-      userId,
-      eventId,
-      action: effectiveAction,
-    };
+    const jobData: GoogleSyncJobData = { type: 'push-event', userId, eventId, action };
     if (action === 'delete' && opts?.googleEventId) {
       jobData.googleEventId = opts.googleEventId;
     }

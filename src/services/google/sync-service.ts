@@ -143,27 +143,30 @@ export class SyncService {
     if (!event || event.sync_status !== 'pending_push') return;
 
     const calendarId = event.google_calendar_id ?? 'primary';
+    let loggedAction = action;
+    let googleEventId = event.google_event_id ?? undefined;
 
     switch (action) {
-      case 'create': {
-        const gEvent = localToGoogle(event);
-        const created = await api.insertEvent(calendarId, gEvent);
-        this.eventRepo.updateSyncFields(eventId, {
-          google_event_id: created.id ?? undefined,
-          google_etag: created.etag ?? undefined,
-          sync_status: 'synced',
-          last_synced_at: new Date().toISOString(),
-        });
-        break;
-      }
+      case 'create':
       case 'update': {
         const gEvent = localToGoogle(event);
-        const updated = await api.updateEvent(calendarId, event.google_event_id!, gEvent);
-        this.eventRepo.updateSyncFields(eventId, {
-          google_etag: updated.etag ?? undefined,
-          sync_status: 'synced',
-          last_synced_at: new Date().toISOString(),
+        // The job's action was chosen when it was queued; a create queued while an earlier insert was
+        // still running finds that copy here and must update it, not insert a second one.
+        const written = event.google_event_id
+          ? await api.updateEvent(calendarId, event.google_event_id, gEvent)
+          : await api.insertEvent(calendarId, gEvent);
+        loggedAction = event.google_event_id ? 'update' : 'create';
+        googleEventId = written.id ?? googleEventId;
+        const synced = this.eventRepo.recordPush(eventId, event.sync_version, {
+          google_event_id: written.id ?? undefined,
+          google_etag: written.etag ?? undefined,
         });
+        if (!synced) {
+          syncLogger.info(
+            { userId, eventId, googleEventId, pushedVersion: event.sync_version },
+            'Event changed or was removed during push; not marked synced',
+          );
+        }
         break;
       }
       case 'delete': {
@@ -178,9 +181,9 @@ export class SyncService {
     this.syncRepo.logSync({
       user_id: userId,
       event_id: eventId,
-      google_event_id: event.google_event_id ?? undefined,
+      google_event_id: googleEventId,
       direction: 'push',
-      action,
+      action: loggedAction,
     });
   }
 

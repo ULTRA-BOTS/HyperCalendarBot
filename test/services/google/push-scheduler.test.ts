@@ -19,12 +19,12 @@ const { createPushScheduler } = await import('../../../src/services/google/push-
 // ─── Helpers ───────────────────────────────────────────────────────────────────
 
 const mockGetSyncState = mock((): GoogleSyncState | null => null);
-const mockUpdateSyncFields = mock(() => {});
+const mockMarkPendingPush = mock(() => {});
 const mockFindById = mock((): { google_event_id: string | null } | null => null);
 
 function makeDeps() {
   const syncRepo = { getSyncState: mockGetSyncState } as never;
-  const eventRepo = { updateSyncFields: mockUpdateSyncFields, findById: mockFindById } as never;
+  const eventRepo = { markPendingPush: mockMarkPendingPush, findById: mockFindById } as never;
   const queue = { add: mockQueueAdd } as never;
   return { syncRepo, eventRepo, queue };
 }
@@ -48,7 +48,7 @@ describe('createPushScheduler', () => {
   beforeEach(() => {
     mockQueueAdd.mockClear();
     mockGetSyncState.mockClear();
-    mockUpdateSyncFields.mockClear();
+    mockMarkPendingPush.mockClear();
     mockFindById.mockClear();
   });
 
@@ -73,7 +73,7 @@ describe('createPushScheduler', () => {
     const { syncRepo, eventRepo, queue } = makeDeps();
     const schedulePush = createPushScheduler(syncRepo, eventRepo, queue);
     await schedulePush(1, 10, 'create');
-    expect(mockUpdateSyncFields).toHaveBeenCalledWith(10, { sync_status: 'pending_push' });
+    expect(mockMarkPendingPush).toHaveBeenCalledWith(10);
     const [, jobData] = mockQueueAdd.mock.calls[0] as unknown as [
       string,
       { type: string; userId: number; eventId: number; action: string },
@@ -84,24 +84,17 @@ describe('createPushScheduler', () => {
     expect(jobData.action).toBe('create');
   });
 
-  test('update with existing google_event_id queues as update', async () => {
-    mockGetSyncState.mockReturnValueOnce(makeActiveState());
-    mockFindById.mockReturnValueOnce({ google_event_id: 'goog-123' });
-    const { syncRepo, eventRepo, queue } = makeDeps();
-    const schedulePush = createPushScheduler(syncRepo, eventRepo, queue);
-    await schedulePush(1, 10, 'update');
-    const [, jobData] = mockQueueAdd.mock.calls[0] as unknown as [string, { action: string }];
-    expect(jobData.action).toBe('update');
-  });
-
-  test('update without google_event_id queues as create', async () => {
-    mockGetSyncState.mockReturnValueOnce(makeActiveState());
-    mockFindById.mockReturnValueOnce({ google_event_id: null });
-    const { syncRepo, eventRepo, queue } = makeDeps();
-    const schedulePush = createPushScheduler(syncRepo, eventRepo, queue);
-    await schedulePush(1, 10, 'update');
-    const [, jobData] = mockQueueAdd.mock.calls[0] as unknown as [string, { action: string }];
-    expect(jobData.action).toBe('create');
+  test('update of an existing event marks it pending and queues an update, pushed or not', async () => {
+    for (const google_event_id of ['goog-123', null]) {
+      mockGetSyncState.mockReturnValueOnce(makeActiveState());
+      mockFindById.mockReturnValueOnce({ google_event_id });
+      const { syncRepo, eventRepo, queue } = makeDeps();
+      const schedulePush = createPushScheduler(syncRepo, eventRepo, queue);
+      await schedulePush(1, 10, 'update');
+    }
+    const actions = (mockQueueAdd.mock.calls as unknown as [string, { action: string }][]).map(([, j]) => j.action);
+    expect(actions).toEqual(['update', 'update']);
+    expect(mockMarkPendingPush).toHaveBeenCalledTimes(2);
   });
 
   test('update with no matching event does nothing', async () => {
@@ -113,12 +106,12 @@ describe('createPushScheduler', () => {
     expect(mockQueueAdd).not.toHaveBeenCalled();
   });
 
-  test('delete does not call updateSyncFields but queues job with googleEventId', async () => {
+  test('delete does not mark the event pending but queues job with googleEventId', async () => {
     mockGetSyncState.mockReturnValueOnce(makeActiveState());
     const { syncRepo, eventRepo, queue } = makeDeps();
     const schedulePush = createPushScheduler(syncRepo, eventRepo, queue);
     await schedulePush(1, 10, 'delete', { googleEventId: 'goog-456' });
-    expect(mockUpdateSyncFields).not.toHaveBeenCalled();
+    expect(mockMarkPendingPush).not.toHaveBeenCalled();
     const [, jobData] = mockQueueAdd.mock.calls[0] as unknown as [string, { action: string; googleEventId: string }];
     expect(jobData.action).toBe('delete');
     expect(jobData.googleEventId).toBe('goog-456');
