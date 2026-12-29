@@ -2,12 +2,13 @@
 import { afterEach, beforeEach, expect, test } from 'bun:test';
 import OpenAI from 'openai';
 import { geminiClient, hfClient, resetClients, zaiClient } from '../../../src/services/ai/clients.ts';
+import { restoreEnv } from '../../helpers/env.ts';
 
 const originalEnv = { ...process.env };
 
 beforeEach(() => {
   resetClients();
-  process.env = { ...originalEnv };
+  restoreEnv(originalEnv);
   process.env.BOT_TOKEN = 'test-token';
   process.env.REDIS_URL = 'redis://localhost:6379';
   process.env.ZAI_API_KEY = 'zai-key';
@@ -26,7 +27,7 @@ beforeEach(() => {
 
 afterEach(() => {
   resetClients();
-  process.env = { ...originalEnv };
+  restoreEnv(originalEnv);
 });
 
 test('zaiClient returns an OpenAI instance wired to ZAI env vars', () => {
