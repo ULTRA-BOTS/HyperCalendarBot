@@ -22,8 +22,8 @@ import type {
   NotificationPreferencesRow,
   NotificationPreferencesUpdate,
   User,
-  UserCallSettings,
 } from '../../database/types.ts';
+import type { CallSettingsStore } from '../../database/repositories/call-settings.repository.ts';
 import type { ParseMode } from '../../utils/telegram.ts';
 import type { BirthdayService } from '../birthday/birthday-service.ts';
 import type { ConversationLogger } from '../conversation-logger.ts';
@@ -89,12 +89,7 @@ export interface VoiceCapability {
 export interface CallsCapability {
   /** Resolves once the call is queued; rejects when it could not be. */
   callQueue: { enqueue(userId: number, text: string): Promise<void> };
-  callSettingsRepo: {
-    get(userId: number): UserCallSettings | null;
-    ensureDefaults(userId: number): void;
-    setEnabled(userId: number, enabled: boolean): void;
-    setLanguage(userId: number, lang: string): void;
-  };
+  callSettingsRepo: CallSettingsStore;
 }
 
 export interface GoogleCapability {

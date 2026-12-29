@@ -26,7 +26,7 @@ describe('TtsTranslationService', () => {
     expect(streamImpl).toHaveBeenCalled();
   });
 
-  test('translate forwards the language into the system prompt', async () => {
+  test('translate names the call language in the system prompt, not its code', async () => {
     const streamImpl = stubStream('Доброе утро');
     const service = new TtsTranslationService({ streamImpl });
     await service.translate('Good morning', 'ru');
@@ -36,11 +36,17 @@ describe('TtsTranslationService', () => {
     expect(opts.fast).toBe(true);
     const system = opts.messages[0];
     expect(system?.role).toBe('system');
-    expect(system?.content).toContain('ru');
+    expect(system?.content).toContain('Translate the text to Russian.');
     expect(system?.content).toContain('translator');
     const user = opts.messages[1];
     expect(user?.role).toBe('user');
     expect(user?.content).toBe('Good morning');
+  });
+
+  test('an English call asks for English', async () => {
+    const streamImpl = stubStream('Good morning');
+    await new TtsTranslationService({ streamImpl }).translate('Доброе утро', 'en');
+    expect(streamImpl.mock.calls[0]?.[0].messages[0]?.content).toContain('Translate the text to English.');
   });
 
   test('translate caches results — second call does not hit the stream impl', async () => {

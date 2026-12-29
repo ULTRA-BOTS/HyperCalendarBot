@@ -16,9 +16,11 @@ export interface SttSocket {
 /** The languages a voice call can be held in. */
 export type CallLanguage = 'ru' | 'en';
 
-/** The call language for a stored language code; anything but English is held in Russian. */
+/** The call language for a stored language code; anything but English is held in Russian (warned unless 'ru'). */
 export function toCallLanguage(language: string): CallLanguage {
-  return language === 'en' ? 'en' : 'ru';
+  if (language === 'en' || language === 'ru') return language;
+  voiceLogger.warn({ language }, 'Unexpected call language code; holding the call in Russian');
+  return 'ru';
 }
 
 export interface CallReminderJobData {

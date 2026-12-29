@@ -111,3 +111,23 @@ describe('getToolDefinitions supplement_skip', () => {
     expect(findTool(tools, 'supplement_skip')).toBeUndefined();
   });
 });
+
+describe('getToolDefinitions per input mode', () => {
+  const names = (tools: OpenAI.ChatCompletionTool[]) => tools.map((t) => fnTool(t).function.name);
+
+  test('make_call is offered in chat only when calls can be placed', () => {
+    expect(names(getToolDefinitions('text', false, { calls: true }))).toContain('make_call');
+    expect(names(getToolDefinitions('voice_message', false, { calls: true }))).toContain('make_call');
+    expect(names(getToolDefinitions('text', false, { calls: false }))).not.toContain('make_call');
+    expect(names(getToolDefinitions('text'))).not.toContain('make_call');
+  });
+
+  test('a live call never gets make_call, renders or pickers, and is the only mode with end_call', () => {
+    const live = names(getToolDefinitions('live_call', false, { calls: true }));
+    for (const hidden of ['make_call', 'render_day_image', 'render_week_image', 'render_month_image', 'pick_users']) {
+      expect(live).not.toContain(hidden);
+    }
+    expect(live).toContain('end_call');
+    expect(names(getToolDefinitions('text', false, { calls: true }))).not.toContain('end_call');
+  });
+});

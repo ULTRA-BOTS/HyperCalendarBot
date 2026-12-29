@@ -915,3 +915,74 @@ describe('voice call gating follows the user local clock', () => {
     expect(calls.map((c) => c.userId)).toEqual([USER_ID]);
   });
 });
+
+describe('every notification kind queues its voice call the same way', () => {
+  const USER_ID = 42;
+
+  function makeCallScheduler(db: Database, callsEnabled: boolean) {
+    const callSettingsRepo = new CallSettingsRepository(db);
+    callSettingsRepo.ensureDefaults(USER_ID);
+    callSettingsRepo.setEnabled(USER_ID, callsEnabled);
+    const calls: EnqueueCallData[] = [];
+    const callScheduler = new NotificationScheduler({
+      prefsRepo: new NotificationPreferencesRepository(db),
+      reminderRepo: new EventReminderRepository(db),
+      logRepo: new NotificationLogRepository(db),
+      userRepo: new UserRepository(db),
+      getEventsInRange: makeGetEventsInRange(db),
+      enqueue: mock(() => {}),
+      callSettingsRepo,
+      callLogRepo: new CallLogRepository(db),
+      enqueueCall: (data) => {
+        calls.push(data);
+      },
+    });
+    return { callScheduler, calls };
+  }
+
+  function seed(db: Database): void {
+    db.run("INSERT INTO users (telegram_id, timezone, language) VALUES (?, 'UTC', 'ru')", [USER_ID]);
+    db.run(
+      "INSERT INTO notification_preferences (user_id, morning_agenda_time, evening_review_enabled, evening_review_time) VALUES (?, '08:00', 1, '21:00')",
+      [USER_ID],
+    );
+    db.run(
+      "INSERT INTO events (id, user_id, title, start_at, timezone) VALUES (1, ?, 'Стендап', '2026-03-15T10:00:00Z', 'UTC'), (2, ?, 'Обед', '2026-03-15T12:00:00Z', 'UTC'), (3, ?, 'Ревью', '2026-03-15T12:00:00Z', 'UTC')",
+      [USER_ID, USER_ID, USER_ID],
+    );
+    db.run(
+      "INSERT INTO event_reminders (event_id, user_id, remind_at_utc, interval_minutes, interval_label) VALUES (1, ?, '2026-03-15T09:45:00Z', 15, '15 minutes'), (2, ?, '2026-03-15T11:45:00Z', 15, '15 minutes'), (3, ?, '2026-03-15T11:45:00Z', 15, '15 minutes')",
+      [USER_ID, USER_ID, USER_ID],
+    );
+  }
+
+  // 2026-03-15 is a Sunday: 21:00 sends both the evening review and the weekly digest.
+  const TICKS = ['2026-03-15T08:00:30Z', '2026-03-15T09:45:30Z', '2026-03-15T11:45:30Z', '2026-03-15T21:00:30Z'];
+
+  test('an allowed user gets one call per notification, in their language; only a single reminder names its event', async () => {
+    const db = setupDb();
+    seed(db);
+    const { callScheduler, calls } = makeCallScheduler(db, true);
+    for (const tick of TICKS) await callScheduler.tick(new Date(tick));
+
+    // morning agenda, single reminder, batch reminder, evening review, weekly digest
+    expect(calls).toHaveLength(5);
+    for (const call of calls) {
+      expect(call.userId).toBe(USER_ID);
+      expect(call.language).toBe('ru');
+      expect(call.ttsText.length).toBeGreaterThan(0);
+    }
+    expect(calls.map((c) => c.eventId)).toEqual([undefined, 1, undefined, undefined, undefined]);
+    expect(calls[1]!.ttsText).toContain('Стендап');
+    expect(calls[2]!.ttsText).toContain('Обед');
+    expect(calls[2]!.ttsText).toContain('Ревью');
+  });
+
+  test('a user with calls off gets no call for any notification', async () => {
+    const db = setupDb();
+    seed(db);
+    const { callScheduler, calls } = makeCallScheduler(db, false);
+    for (const tick of TICKS) await callScheduler.tick(new Date(tick));
+    expect(calls).toEqual([]);
+  });
+});

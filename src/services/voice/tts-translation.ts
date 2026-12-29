@@ -1,8 +1,11 @@
 import { createHash } from 'node:crypto';
 import { aiStreamRound } from '../ai/streaming.ts';
-import { voiceLogger } from './types';
+import { type CallLanguage, voiceLogger } from './types';
 
 const MAX_CACHE_ENTRIES = 200;
+
+/** The prompt names the target language; a bare code like "ru" is ambiguous to the model. */
+const LANGUAGE_NAMES: Record<CallLanguage, string> = { ru: 'Russian', en: 'English' };
 
 const SYSTEM_PROMPT = `You are a translator for a voice assistant. Translate the text to {language}.
 Output ONLY the translated text with no explanation, no quotes, no markdown.
@@ -21,13 +24,13 @@ export class TtsTranslationService {
    * Translate text for TTS synthesis using the fast AI provider chain.
    *
    * @param text - source text
-   * @param targetLang - target language name (e.g. "Russian", "English")
+   * @param targetLang - the call language; the prompt names it ("Russian", "English")
    * @param onDelta - optional callback fired with each streamed text chunk.
    *                  Use this to feed a TTS engine incrementally for lower
    *                  perceived latency in voice calls. On cache hit, the
    *                  callback fires once with the full cached text.
    */
-  async translate(text: string, targetLang: string, onDelta?: (chunk: string) => void): Promise<string> {
+  async translate(text: string, targetLang: CallLanguage, onDelta?: (chunk: string) => void): Promise<string> {
     const cacheKey = this.getCacheKey(text, targetLang);
     const cached = this.cache.get(cacheKey);
     if (cached) {
@@ -36,7 +39,7 @@ export class TtsTranslationService {
     }
 
     try {
-      const systemPrompt = SYSTEM_PROMPT.replace('{language}', targetLang);
+      const systemPrompt = SYSTEM_PROMPT.replace('{language}', LANGUAGE_NAMES[targetLang]);
       const result = await this.streamImpl(
         {
           messages: [

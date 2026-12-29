@@ -365,7 +365,8 @@ export function createBot(token: string, db: DatabaseService, aiConfig: AgentCon
     sharedEventRepo: db.sharedEvents,
     privacyService,
     renderService,
-    callSettingsRepo: db.callSettings,
+    // Like the callback handler's: call settings exist only while the bot can place calls.
+    callSettingsRepo: callQueue ? db.callSettings : undefined,
     callQueue: callQueue
       ? {
           enqueue: (userId: number, text: string) =>

@@ -363,6 +363,16 @@ describe('createMessageHandler', () => {
       expect(groupMemberRepo.upsert).toHaveBeenCalledWith(100, 100);
     });
 
+    test('an irrelevant group message triggers no birthday sync; a relevant one does', async () => {
+      const birthdayService = { runBatchSync: mock(() => Promise.resolve()) };
+      const handler = createMessageHandler(makeDeps({ birthdayService }) as never);
+      await handler(makeCtx({ text: 'привет как дела', chat: { type: 'group', title: 'Friends' } }) as never);
+      expect(birthdayService.runBatchSync).not.toHaveBeenCalled();
+
+      await handler(makeCtx({ text: 'встреча завтра в 10', chat: { type: 'group', title: 'Work' } }) as never);
+      expect(birthdayService.runBatchSync).toHaveBeenCalledTimes(1);
+    });
+
     describe('group sessions', () => {
       function makeGroupSessions(active = false) {
         return {

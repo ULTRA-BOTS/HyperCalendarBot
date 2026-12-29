@@ -17,7 +17,7 @@ export interface CallManagerDeps {
     updateStatus: (id: number, status: CallStatus) => void;
     complete: (id: number, status: CallStatus, duration: number, error?: string) => void;
   };
-  translateText?: (text: string, lang: string) => Promise<string>;
+  translateText?: (text: string, lang: CallLanguage) => Promise<string>;
   pyBridgePath: string;
   /** Prepares the live session the bridge connects to; `openerText` is the first thing it speaks. */
   registerSession: (sessionId: string, userId: number, language: CallLanguage, openerText: string) => void;

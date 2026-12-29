@@ -93,13 +93,7 @@ async function tapCallSettings(subAction: 'calls' | 'toggle_calls' | 'back', cal
     callSettingsRepo.setEnabled(callsUser.telegram_id, callsEnabled);
   }
   const { ctx, answer, editText } = makeCallbackTap(`stg:${subAction}`, callsUser);
-  await handleSettingsCallback(
-    ctx,
-    callsUser,
-    subAction,
-    prefsService,
-    callsEnabled === null ? undefined : callSettingsRepo,
-  );
+  await handleSettingsCallback(ctx, callsUser, subAction, { prefsService: prefsService, callSettingsRepo: callsEnabled === null ? undefined : callSettingsRepo });
   return {
     text: firstCallArg<string>(editText, 0),
     buttons: callbackData(editText.mock.calls[0]?.[1]),
@@ -185,7 +179,7 @@ describe('handleSettingsCallback', () => {
     const ctx = makeCallbackCtx();
     const prefsService = makePrefsService();
 
-    await handleSettingsCallback(ctx as never, makeUser() as never, 'back', prefsService as never);
+    await handleSettingsCallback(ctx as never, makeUser() as never, 'back', { prefsService: prefsService as never });
 
     expect(ctx.answer).toHaveBeenCalledTimes(1);
     expect(ctx.editText).toHaveBeenCalledTimes(1);
@@ -198,7 +192,7 @@ describe('handleSettingsCallback', () => {
     const ctx = makeCallbackCtx();
     const prefsService = makePrefsService();
 
-    await handleSettingsCallback(ctx as never, makeUser() as never, 'general', prefsService as never);
+    await handleSettingsCallback(ctx as never, makeUser() as never, 'general', { prefsService: prefsService as never });
 
     const text = firstCallArg<string>(ctx.editText, 0);
     expect(text).toContain('Europe/Moscow');
@@ -211,7 +205,7 @@ describe('handleSettingsCallback', () => {
     const ctx = makeCallbackCtx();
     const prefsService = makePrefsService();
 
-    await handleSettingsCallback(ctx as never, makeUser() as never, 'notifications', prefsService as never);
+    await handleSettingsCallback(ctx as never, makeUser() as never, 'notifications', { prefsService: prefsService as never });
 
     const text = firstCallArg<string>(ctx.editText, 0);
     expect(text).toContain('08:00');
@@ -223,7 +217,7 @@ describe('handleSettingsCallback', () => {
     const ctx = makeCallbackCtx();
     const prefsService = makePrefsService({ morning_agenda_enabled: 1, evening_review_enabled: 0 });
 
-    await handleSettingsCallback(ctx as never, makeUser() as never, 'notifications', prefsService as never);
+    await handleSettingsCallback(ctx as never, makeUser() as never, 'notifications', { prefsService: prefsService as never });
 
     const text = firstCallArg<string>(ctx.editText, 0);
     expect(text).toContain('✅');
@@ -256,7 +250,7 @@ describe('handleSettingsCallback', () => {
     const ctx = makeCallbackCtx();
     const prefsService = makePrefsService();
 
-    await handleSettingsCallback(ctx as never, makeUser() as never, 'privacy', prefsService as never);
+    await handleSettingsCallback(ctx as never, makeUser() as never, 'privacy', { prefsService: prefsService as never });
 
     const text = firstCallArg<string>(ctx.editText, 0);
     expect(text).toContain('Приватность');
@@ -276,14 +270,7 @@ describe('handleSettingsCallback', () => {
       })),
     };
 
-    await handleSettingsCallback(
-      ctx as never,
-      makeUser() as never,
-      'privacy',
-      prefsService as never,
-      undefined,
-      sharingSettingsRepo as never,
-    );
+    await handleSettingsCallback(ctx as never, makeUser() as never, 'privacy', { prefsService: prefsService as never, sharingSettingsRepo: sharingSettingsRepo as never });
 
     const text = firstCallArg<string>(ctx.editText, 0);
     expect(text).toContain('Полный доступ');
@@ -296,7 +283,7 @@ describe('handleSettingsCallback', () => {
     const ctx = makeCallbackCtx();
     const prefsService = makePrefsService();
 
-    await handleSettingsCallback(ctx as never, makeUser() as never, 'voice', prefsService as never);
+    await handleSettingsCallback(ctx as never, makeUser() as never, 'voice', { prefsService: prefsService as never });
 
     const text = firstCallArg<string>(ctx.editText, 0);
     expect(text).toContain('Голосовые ответы');
@@ -308,7 +295,7 @@ describe('handleSettingsCallback', () => {
     const ctx = makeCallbackCtx();
     const prefsService = makePrefsService();
 
-    await handleSettingsCallback(ctx as never, makeUser() as never, 'toggle_morning', prefsService as never);
+    await handleSettingsCallback(ctx as never, makeUser() as never, 'toggle_morning', { prefsService: prefsService as never });
 
     expect(prefsService.toggleMorningAgenda).toHaveBeenCalledWith(100);
     const text = firstCallArg<string>(ctx.editText, 0);
@@ -320,7 +307,7 @@ describe('handleSettingsCallback', () => {
     const ctx = makeCallbackCtx();
     const prefsService = makePrefsService();
 
-    await handleSettingsCallback(ctx as never, makeUser() as never, 'toggle_evening', prefsService as never);
+    await handleSettingsCallback(ctx as never, makeUser() as never, 'toggle_evening', { prefsService: prefsService as never });
 
     expect(prefsService.toggleEveningReview).toHaveBeenCalledWith(100);
     const text = firstCallArg<string>(ctx.editText, 0);
@@ -332,7 +319,7 @@ describe('handleSettingsCallback', () => {
     const ctx = makeCallbackCtx();
     const prefsService = makePrefsService();
 
-    await handleSettingsCallback(ctx as never, makeUser() as never, 'toggle_quiet', prefsService as never);
+    await handleSettingsCallback(ctx as never, makeUser() as never, 'toggle_quiet', { prefsService: prefsService as never });
 
     expect(prefsService.toggleQuietHours).toHaveBeenCalledWith(100);
     const text = firstCallArg<string>(ctx.editText, 0);
@@ -355,14 +342,7 @@ describe('handleSettingsCallback', () => {
       update: mock(() => {}),
     };
 
-    await handleSettingsCallback(
-      ctx as never,
-      makeUser() as never,
-      'cycle_visibility',
-      prefsService as never,
-      undefined,
-      sharingSettingsRepo as never,
-    );
+    await handleSettingsCallback(ctx as never, makeUser() as never, 'cycle_visibility', { prefsService: prefsService as never, sharingSettingsRepo: sharingSettingsRepo as never });
 
     expect(sharingSettingsRepo.update).toHaveBeenCalledWith(100, { default_visibility: 'free_busy' });
     const text = firstCallArg<string>(ctx.editText, 0);
@@ -379,14 +359,7 @@ describe('handleSettingsCallback', () => {
       update: mock(() => {}),
     };
 
-    await handleSettingsCallback(
-      ctx as never,
-      makeUser() as never,
-      'toggle_inline',
-      prefsService as never,
-      undefined,
-      sharingSettingsRepo as never,
-    );
+    await handleSettingsCallback(ctx as never, makeUser() as never, 'toggle_inline', { prefsService: prefsService as never, sharingSettingsRepo: sharingSettingsRepo as never });
 
     expect(sharingSettingsRepo.update).toHaveBeenCalledWith(100, { inline_mode_enabled: 0 });
   });
@@ -401,14 +374,7 @@ describe('handleSettingsCallback', () => {
       update: mock(() => {}),
     };
 
-    await handleSettingsCallback(
-      ctx as never,
-      makeUser() as never,
-      'toggle_invitations',
-      prefsService as never,
-      undefined,
-      sharingSettingsRepo as never,
-    );
+    await handleSettingsCallback(ctx as never, makeUser() as never, 'toggle_invitations', { prefsService: prefsService as never, sharingSettingsRepo: sharingSettingsRepo as never });
 
     expect(sharingSettingsRepo.update).toHaveBeenCalledWith(100, { allow_invitations: 0 });
   });
@@ -422,15 +388,7 @@ describe('handleSettingsCallback', () => {
       findByTelegramId: mock(() => ({ ...makeUser(), voice_response_enabled: 0 })),
     };
 
-    await handleSettingsCallback(
-      ctx as never,
-      makeUser({ voice_response_enabled: 1 }) as never,
-      'toggle_voice',
-      prefsService as never,
-      undefined,
-      undefined,
-      userRepo as never,
-    );
+    await handleSettingsCallback(ctx as never, makeUser({ voice_response_enabled: 1 }) as never, 'toggle_voice', { prefsService: prefsService as never, userRepo: userRepo as never });
 
     expect(userRepo.update).toHaveBeenCalledWith(100, { voice_response_enabled: 0 });
     const text = firstCallArg<string>(ctx.editText, 0);
@@ -442,7 +400,7 @@ describe('handleSettingsCallback', () => {
     const ctx = makeCallbackCtx();
     const prefsService = makePrefsService();
 
-    await handleSettingsCallback(ctx as never, makeUser() as never, 'unknown_action', prefsService as never);
+    await handleSettingsCallback(ctx as never, makeUser() as never, 'unknown_action', { prefsService: prefsService as never });
 
     expect(ctx.answer).toHaveBeenCalledTimes(1);
     expect(ctx.editText).not.toHaveBeenCalled();
@@ -455,7 +413,7 @@ describe('stg:general with buttons', () => {
     const ctx = makeCallbackCtx();
     const prefs = makePrefsService();
 
-    await handleSettingsCallback(ctx as never, makeUser() as never, 'general', prefs as never);
+    await handleSettingsCallback(ctx as never, makeUser() as never, 'general', { prefsService: prefs as never });
 
     const text = firstCallArg<string>(ctx.editText, 0);
     expect(text).not.toContain('/timezone');
@@ -471,7 +429,7 @@ describe('stg:show_countries', () => {
     const ctx = makeCallbackCtx();
     const prefs = makePrefsService();
 
-    await handleSettingsCallback(ctx as never, makeUser() as never, 'show_countries', prefs as never);
+    await handleSettingsCallback(ctx as never, makeUser() as never, 'show_countries', { prefsService: prefs as never });
 
     expect(ctx.editText).toHaveBeenCalled();
     const text = firstCallArg<string>(ctx.editText, 0);
@@ -489,15 +447,7 @@ describe('stg:set_lang', () => {
       findByTelegramId: mock(() => makeUser()),
     };
 
-    await handleSettingsCallback(
-      ctx as never,
-      makeUser() as never,
-      'set_lang:en',
-      prefs as never,
-      undefined,
-      undefined,
-      userRepo as never,
-    );
+    await handleSettingsCallback(ctx as never, makeUser() as never, 'set_lang:en', { prefsService: prefs as never, userRepo: userRepo as never });
 
     expect(userRepo.update).toHaveBeenCalledWith(100, { language: 'en' });
     expect(ctx.editText).toHaveBeenCalled();
@@ -514,15 +464,7 @@ describe('stg:set_country', () => {
       findByTelegramId: mock(() => makeUser()),
     };
 
-    await handleSettingsCallback(
-      ctx as never,
-      makeUser() as never,
-      'set_country:DE',
-      prefs as never,
-      undefined,
-      undefined,
-      userRepo as never,
-    );
+    await handleSettingsCallback(ctx as never, makeUser() as never, 'set_country:DE', { prefsService: prefs as never, userRepo: userRepo as never });
 
     expect(userRepo.update).toHaveBeenCalledWith(100, { country_code: 'DE' });
     expect(ctx.editText).toHaveBeenCalled();
@@ -540,7 +482,7 @@ describe('stg:close', () => {
     };
     const prefs = makePrefsService();
 
-    await handleSettingsCallback(ctx as never, makeUser() as never, 'close', prefs as never);
+    await handleSettingsCallback(ctx as never, makeUser() as never, 'close', { prefsService: prefs as never });
 
     expect(deleteFn).toHaveBeenCalled();
   });
@@ -552,7 +494,7 @@ describe('stg:notifications no AI text', () => {
     const ctx = makeCallbackCtx();
     const prefs = makePrefsService();
 
-    await handleSettingsCallback(ctx as never, makeUser() as never, 'notifications', prefs as never);
+    await handleSettingsCallback(ctx as never, makeUser() as never, 'notifications', { prefsService: prefs as never });
 
     const text = firstCallArg<string>(ctx.editText, 0);
     expect(text).not.toContain('напишите AI');
@@ -566,7 +508,7 @@ describe('stg:edit_reminders', () => {
     const ctx = makeCallbackCtx();
     const prefs = makePrefsService({ default_reminder_intervals: '[15, 30]' });
 
-    await handleSettingsCallback(ctx as never, makeUser() as never, 'edit_reminders', prefs as never);
+    await handleSettingsCallback(ctx as never, makeUser() as never, 'edit_reminders', { prefsService: prefs as never });
 
     expect(ctx.editText).toHaveBeenCalled();
     const text = firstCallArg<string>(ctx.editText, 0);
@@ -584,7 +526,7 @@ describe('stg:toggle_reminder', () => {
       updateDefaultIntervals: updateFn,
     };
 
-    await handleSettingsCallback(ctx as never, makeUser() as never, 'toggle_reminder:15', prefs as never);
+    await handleSettingsCallback(ctx as never, makeUser() as never, 'toggle_reminder:15', { prefsService: prefs as never });
 
     expect(updateFn).toHaveBeenCalledWith(100, expect.arrayContaining([15, 30]));
   });
@@ -598,7 +540,7 @@ describe('stg:toggle_reminder', () => {
       updateDefaultIntervals: updateFn,
     };
 
-    await handleSettingsCallback(ctx as never, makeUser() as never, 'toggle_reminder:15', prefs as never);
+    await handleSettingsCallback(ctx as never, makeUser() as never, 'toggle_reminder:15', { prefsService: prefs as never });
 
     expect(updateFn).toHaveBeenCalledWith(100, [30]);
   });

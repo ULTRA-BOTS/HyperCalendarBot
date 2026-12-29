@@ -1,4 +1,5 @@
 import type OpenAI from 'openai';
+import type { AgentContext } from './types.ts';
 import { MEMORY_FACT_MAX_CHARS } from './prompt-sections.ts';
 
 /**
@@ -1032,20 +1033,15 @@ const toolDefinitions: ToolDefinition[] = [
   },
 ];
 
-// Tools not available during a live call (no visual output, no Telegram UI)
-const CALL_EXCLUDED_TOOLS = new Set([
-  'make_call',
-  'render_day_image',
-  'render_week_image',
-  'render_month_image',
-  'pick_users',
-]);
+// Tools not available during a live call (no visual output, no Telegram UI). make_call is decided
+// separately in getToolDefinitions.
+const CALL_EXCLUDED_TOOLS = new Set(['render_day_image', 'render_week_image', 'render_month_image', 'pick_users']);
 // Tools only available during a live call
 const CALL_ONLY_TOOLS = new Set(['end_call']);
 
 /** Capabilities of the current request that decide whether a tool is offered at all. */
 export interface ToolAvailability {
-  /** Voice calls can be placed (AgentContext.calls, which needs the service tier): offers make_call. */
+  /** Voice calls can be placed (AgentContext.calls, which needs the service tier). */
   calls?: boolean;
 }
 
@@ -1059,17 +1055,14 @@ export interface ToolAvailability {
  * provider client, which serializes it.
  */
 export function getToolDefinitions(
-  inputMode?: string,
+  inputMode?: AgentContext['inputMode'],
   supplementMode?: boolean,
   available: ToolAvailability = {},
 ): OpenAI.ChatCompletionTool[] {
-  let tools: ToolDefinition[];
-  if (inputMode === 'live_call') {
-    tools = toolDefinitions.filter((t) => !CALL_EXCLUDED_TOOLS.has(t.name));
-  } else {
-    tools = toolDefinitions.filter((t) => !CALL_ONLY_TOOLS.has(t.name));
-  }
-  if (!available.calls) tools = tools.filter((t) => t.name !== 'make_call');
+  const excluded = inputMode === 'live_call' ? CALL_EXCLUDED_TOOLS : CALL_ONLY_TOOLS;
+  // make_call needs a reachable call queue, and never during a live call: the user is already on the line.
+  const offerMakeCall = available.calls === true && inputMode !== 'live_call';
+  let tools = toolDefinitions.filter((t) => !excluded.has(t.name) && (t.name !== 'make_call' || offerMakeCall));
 
   if (supplementMode) {
     tools = tools.filter((t) => t.name !== 'end_conversation');

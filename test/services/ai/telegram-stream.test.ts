@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, mock, test } from 'bun:test';
 import { TelegramStreamWriter } from '../../../src/services/ai/telegram-stream.ts';
+import { stripHtml } from '../../../src/utils/telegram.ts';
 import type { TelegramSender } from '../../../src/services/ai/types.ts';
 
 describe('TelegramStreamWriter', () => {
@@ -682,5 +683,57 @@ describe('TelegramStreamWriter', () => {
     const text = editMock.mock.calls[0]![2] as string;
     // Must not have broken partial HTML tags (e.g. '<i...' without closing '>')
     expect(text).not.toMatch(/<[^>]*$/);
+  });
+});
+
+/** What Telegram's HTML parser rejects: an unknown/unbalanced tag, a cut entity, or a bare `<`/`&`. */
+function htmlParseError(html: string): string | null {
+  const open: string[] = [];
+  for (const [token] of html.matchAll(/<[^>]*>?|&[^;\s]*;?/g)) {
+    if (token.startsWith('&')) {
+      if (!/^&(?:amp|lt|gt|quot|#\d+|#x[\da-f]+);$/i.test(token)) return `bad entity ${token}`;
+      continue;
+    }
+    const tag = token.match(/^<(\/?)(blockquote|b|i|code)(?: expandable)?>$/);
+    if (!tag) return `bad tag ${token}`;
+    if (tag[1] === '') open.push(tag[2]!);
+    else if (open.pop() !== tag[2]) return `unbalanced ${token}`;
+  }
+  return open.length > 0 ? `unclosed ${open.join(',')}` : null;
+}
+
+describe('live-call turn rendering', () => {
+  test('a very long call turn with < and & renders as valid HTML messages that keep every word', async () => {
+    const sent: { text: string; parseMode: string | undefined }[] = [];
+    const sender: TelegramSender = {
+      sendMessage: mock((_chatId: number, text: string, parseMode?: string) => {
+        sent.push({ text, parseMode });
+        return Promise.resolve({ message_id: sent.length });
+      }),
+      editMessageText: mock((_chatId: number, _messageId: number, text: string, parseMode?: string) => {
+        sent.push({ text, parseMode });
+        return Promise.resolve();
+      }),
+    };
+    // No newlines: the old plain split had to hard-cut mid-entity and mid-blockquote.
+    const transcript = 'a<b & c '.repeat(700);
+    const reply = 'x & y < z '.repeat(500);
+    const writer = new TelegramStreamWriter(sender, 123, 'ru', { userTranscript: transcript });
+    await writer.init();
+    writer.appendText(reply);
+    await writer.finalize();
+
+    const header = sent[0]!;
+    const finalMessages = sent.slice(1);
+    expect(finalMessages.length).toBeGreaterThan(1);
+    for (const message of sent) {
+      expect(message.parseMode).toBe('HTML');
+      expect(message.text.length).toBeLessThanOrEqual(4000);
+      expect(htmlParseError(message.text)).toBeNull();
+    }
+    expect(header.text.startsWith('📞 👤 a&lt;b &amp; c')).toBe(true);
+    const shown = finalMessages.map((m) => stripHtml(m.text)).join('');
+    expect(shown).toContain(transcript.trim());
+    expect(shown).toContain(`🤖 ${reply.trim()}`);
   });
 });

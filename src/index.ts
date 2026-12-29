@@ -22,7 +22,6 @@ import { aiStreamRound } from './services/ai/streaming.ts';
 import { runSyntheticIntent } from './services/intent/synthetic-intent-run.ts';
 import { DomainEventBus } from './services/scheduled/domain-event-bus.ts';
 import { InvitationCardRefresher } from './services/sharing/invitation-cards.ts';
-import { createVoiceSender } from './services/voice/voice-sender.ts';
 import { hasChainAnswered, initProviderAlerts, isAiChainDown } from './utils/ai-provider-alert.ts';
 import { botLogger } from './utils/logger.ts';
 import { makeWorkerFailureHandler } from './utils/worker-alert.ts';
@@ -438,126 +437,48 @@ const { queue: broadcastQueue, enqueuer: broadcastEnqueuer } = createBroadcastQu
 );
 let broadcastQueueCleanup: { close: () => Promise<void> } | undefined;
 
+let stressDictionary: import('./services/voice/stress-dictionary.ts').StressDictionary | undefined;
+try {
+  const { StressDictionary } = await import('./services/voice/stress-dictionary.ts');
+  stressDictionary = await StressDictionary.loadFromFile('data/dictionaries/stress-dict.json');
+} catch (error) {
+  botLogger.warn({ err: error }, 'Stress dictionary not loaded');
+}
+
+const { TtsService: FallbackTtsService } = await import('./services/voice/tts-service.ts');
+const fallbackTts = new FallbackTtsService();
+
+let kokoroTts: import('./services/voice/kokoro-tts-service.ts').KokoroTtsService | undefined;
+if (config.HF_TOKEN) {
+  const { KokoroTtsService } = await import('./services/voice/kokoro-tts-service.ts');
+  kokoroTts = new KokoroTtsService(config.HF_TOKEN);
+  botLogger.info('Kokoro TTS initialized');
+}
+
+let sileroTts: import('./services/voice/silero-tts-service.ts').SileroTtsService | undefined;
+if (config.SILERO_PYTHON_PATH && stressDictionary) {
+  const { SileroTtsService } = await import('./services/voice/silero-tts-service.ts');
+  sileroTts = new SileroTtsService(config.SILERO_PYTHON_PATH);
+  botLogger.info('Silero TTS initialized');
+}
+
 if (config.REDIS_URL && serviceTier.enabled && !config.DISABLE_VOICE) {
   try {
-    const { createCallQueue, createCallWorker } = await import('./worker/call-queue.ts');
-    const { CallManager } = await import('./services/voice/call-manager.ts');
-    const { CallSessionManager } = await import('./services/voice/call-session-manager.ts');
-    const { CallSession, createCallAgent } = await import('./services/voice/call-session.ts');
-    const { ConversationLogger } = await import('./services/conversation-logger.ts');
-    const { NovaStreamingSTT } = await import('./services/voice/nova-streaming-stt.ts');
-    const { FluxStreamingSTT } = await import('./services/voice/flux-streaming-stt.ts');
-    const { ThinkingPhrasePlayer } = await import('./services/voice/thinking-phrase-player.ts');
-    const { CalendarBotAgent } = await import('./services/ai/agent.ts');
-    const { EventService } = await import('./services/event/event-service.ts');
-    const { ReminderMaterializer } = await import('./services/notification/materializer.ts');
-    const { HolidayService } = await import('./services/holiday/holiday-service.ts');
-
-    const pyBridgePath = serviceTier.voiceBridgeScript;
-
-    const { TtsTranslationService } = await import('./services/voice/tts-translation.ts');
-    const ttsTranslationService = new TtsTranslationService();
-
-    const DEEPGRAM_API_KEY = config.DEEPGRAM_API_KEY ?? '';
-    if (!DEEPGRAM_API_KEY) {
-      botLogger.warn('DEEPGRAM_API_KEY is not set — STT will not work');
-    }
-
-    // TelegramSender for voice calls — forwards to botRef, which wraps bot.api once the bot exists.
-    const voiceSender = createVoiceSender(botRef);
-    const voiceAgent = new CalendarBotAgent({ debugLogger: aiDebugLogger, summarizer: historySummarizer }, voiceSender);
-    voiceAgentRef = voiceAgent;
-
-    const voiceMaterializer = new ReminderMaterializer(db.eventReminders, db.notificationPreferences);
-    const voiceEventService = new EventService({
-      eventRepo: db.events,
-      materializer: voiceMaterializer,
+    const { createVoiceCallPipeline } = await import('./services/voice/call-pipeline.ts');
+    // botRef forwards to bot.api once the bot exists; calls are placed only after startup.
+    const pipeline = createVoiceCallPipeline({
+      redisUrl: config.REDIS_URL,
+      deepgramApiKey: config.DEEPGRAM_API_KEY ?? '',
+      bridgeScript: serviceTier.voiceBridgeScript,
+      db,
+      bot: botRef,
+      agentConfig: { debugLogger: aiDebugLogger, summarizer: historySummarizer },
+      tts: { sileroTts, kokoroTts, stressDictionary, fallbackTts },
+      onWorkerFailed: onWorkerFailed('call-reminders'),
     });
-    const voiceHolidayService = new HolidayService(db.holidays);
-
-    const { markStress, numbersToWords } = await import('./services/voice/stress-marker.ts');
-
-    // Language-aware TTS adapter: Silero (RU) → Kokoro (EN) → Google fallback.
-    // All four outer variables (sileroTts, kokoroTts, stressDictionary, fallbackTts) are
-    // module-level lets/consts initialized later; closures resolve them at call time.
-    const voiceCallTts = {
-      synthesize: async (text: string, lang: string): Promise<Buffer> => {
-        const clean = text.replace(/\n/g, ' ');
-        if (lang === 'ru' && sileroTts && stressDictionary) {
-          try {
-            const stressedText = markStress(numbersToWords(clean), stressDictionary);
-            botLogger.info({ engine: 'silero', lang }, 'Voice call TTS');
-            return await sileroTts.synthesize(stressedText);
-          } catch (err) {
-            botLogger.warn({ err }, 'Silero TTS failed, falling back to Google');
-          }
-        } else if (lang === 'en' && kokoroTts) {
-          try {
-            botLogger.info({ engine: 'kokoro', lang }, 'Voice call TTS');
-            return await kokoroTts.synthesize(clean);
-          } catch (err) {
-            botLogger.warn({ err }, 'Kokoro TTS failed, falling back to Google');
-          }
-        } else {
-          botLogger.info({ engine: 'google', lang }, 'Voice call TTS');
-        }
-        return fallbackTts.synthesize(clean, lang);
-      },
-    };
-
-    const voiceCallAgent = createCallAgent(voiceAgent, {
-      sender: voiceSender,
-      eventService: voiceEventService,
-      chatHistory: db.chatHistory,
-      conversationLogger: new ConversationLogger(db.chatHistory),
-      userRepo: db.users,
-      eventReminderRepo: db.eventReminders,
-      holidayService: voiceHolidayService,
-    });
-
-    const callSessionManager = new CallSessionManager({
-      createSession: (sessionId, userId, language, ws, openerText) =>
-        CallSession.create({
-          sessionId,
-          userId,
-          language,
-          ws,
-          createNovaStt: () => new NovaStreamingSTT(DEEPGRAM_API_KEY),
-          createFluxStt: () => new FluxStreamingSTT(DEEPGRAM_API_KEY),
-          createThinkingPlayer: () => new ThinkingPhrasePlayer(language),
-          agent: voiceCallAgent,
-          tts: voiceCallTts,
-          openerText,
-        }),
-    });
-
-    callSessionManager.startServer();
-
-    const callManager = new CallManager({
-      callLogRepo: db.callLog,
-      translateText: (text, lang) => ttsTranslationService.translate(text, lang),
-      pyBridgePath,
-      registerSession: (sessionId, userId, language, openerText) =>
-        callSessionManager.registerSession(sessionId, userId, language, openerText),
-      unregisterSession: (sessionId) => callSessionManager.unregisterSession(sessionId),
-      notifyUser: (userId, msg) => {
-        botRef
-          .sendMessage(userId, msg)
-          .catch((err) => botLogger.error({ err, userId }, 'Failed to send call failure notification'));
-      },
-    });
-
-    const cq = createCallQueue({ url: config.REDIS_URL }, db.callLog);
-    const worker = createCallWorker({ url: config.REDIS_URL }, callManager);
-    worker.on('failed', onWorkerFailed('call-reminders'));
-    callQueue = cq;
-    callQueueCleanup = {
-      close: async () => {
-        await worker.close();
-        await cq.queue.close();
-      },
-    };
-
+    callQueue = pipeline.callQueue;
+    voiceAgentRef = pipeline.voiceAgent;
+    callQueueCleanup = { close: pipeline.close };
     botLogger.info('Voice call pipeline initialized (Python bridge + BullMQ)');
   } catch (error) {
     // Fail closed: without a working pipeline no call can be placed, so make_call stays hidden
@@ -774,36 +695,11 @@ if (config.GROQ_API_KEY) {
   botLogger.info('Voice transcription initialized (Whisper via Groq)');
 }
 
-let stressDictionary: import('./services/voice/stress-dictionary.ts').StressDictionary | undefined;
-try {
-  const { StressDictionary } = await import('./services/voice/stress-dictionary.ts');
-  stressDictionary = await StressDictionary.loadFromFile('data/dictionaries/stress-dict.json');
-} catch (error) {
-  botLogger.warn({ err: error }, 'Stress dictionary not loaded');
-}
-
-const { TtsService: FallbackTtsService } = await import('./services/voice/tts-service.ts');
-const fallbackTts = new FallbackTtsService();
-
-let kokoroTts: import('./services/voice/kokoro-tts-service.ts').KokoroTtsService | undefined;
-if (config.HF_TOKEN) {
-  const { KokoroTtsService } = await import('./services/voice/kokoro-tts-service.ts');
-  kokoroTts = new KokoroTtsService(config.HF_TOKEN);
-  botLogger.info('Kokoro TTS initialized');
-}
-
 let nliClassifier: import('./services/nli/nli-classifier.ts').NliClassifier | undefined;
 if (config.HF_TOKEN) {
   const { NliClassifier } = await import('./services/nli/nli-classifier.ts');
   nliClassifier = new NliClassifier(config.HF_TOKEN);
   botLogger.info('NLI classifier initialized (group message semantic filter)');
-}
-
-let sileroTts: import('./services/voice/silero-tts-service.ts').SileroTtsService | undefined;
-if (config.SILERO_PYTHON_PATH && stressDictionary) {
-  const { SileroTtsService } = await import('./services/voice/silero-tts-service.ts');
-  sileroTts = new SileroTtsService(config.SILERO_PYTHON_PATH);
-  botLogger.info('Silero TTS initialized');
 }
 
 let aiMessagesQueueCleanup: { close: () => Promise<void> } | undefined;

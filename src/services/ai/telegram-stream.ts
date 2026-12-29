@@ -1,5 +1,5 @@
 import { logger } from '../../utils/logger.ts';
-import { escapeHtml, markdownToHtml, splitMessage } from '../../utils/telegram.ts';
+import { escapeHtml, markdownToHtml, splitMessage, stripHtml } from '../../utils/telegram.ts';
 import type { TelegramSender } from './types.ts';
 
 const aiLogger = logger.child({ module: 'ai-stream' });
@@ -179,8 +179,9 @@ export class TelegramStreamWriter {
     }
     if (this.userTranscript !== undefined) {
       // Live call without pre-created message: send transcript header
-      const header = escapeHtml(this.userTranscript || '…');
-      const result = await this.sender.sendMessage(this.chatId, `📞 👤 ${header}`, 'HTML');
+      // The header is a placeholder that finalize() replaces; keep it to one message without cutting an entity.
+      const [header] = splitMessage(`📞 👤 ${escapeHtml(this.userTranscript || '…')}`, MAX_MESSAGE_LENGTH, 'HTML');
+      const result = await this.sender.sendMessage(this.chatId, header!, 'HTML');
       this.messageId = result.message_id;
       return;
     }
@@ -402,7 +403,9 @@ export class TelegramStreamWriter {
       }
     }
 
-    const chunks = splitMessage(finalText, MAX_MESSAGE_LENGTH);
+    // HTML-aware split: a long live-call turn or reply never cuts an entity or tag, and every chunk
+    // re-opens the spans (the call blockquote) it continues.
+    const chunks = splitMessage(finalText, MAX_MESSAGE_LENGTH, 'HTML');
     this.text = chunks[0]!;
     this.lastFlushedLength = 0;
 
@@ -440,8 +443,8 @@ export class TelegramStreamWriter {
           'Finalize overflow send',
         );
       } catch (err) {
-        aiLogger.warn({ err }, 'Failed to send overflow chunk with HTML, retrying plain text');
-        await this.sender.sendMessage(this.chatId, chunks[i]!).catch(() => {});
+        aiLogger.warn({ err }, 'Failed to send overflow chunk with HTML, retrying as plain text');
+        await this.sender.sendMessage(this.chatId, stripHtml(chunks[i]!)).catch(() => {});
       }
     }
   }

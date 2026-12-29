@@ -2,7 +2,7 @@
 import { InlineKeyboard } from 'gramio';
 import { z } from 'zod';
 import { CB, t } from '../../config/constants.ts';
-import type { CallSettingsRepository } from '../../database/repositories/call-settings.repository.ts';
+import type { CallSettingsStore } from '../../database/repositories/call-settings.repository.ts';
 import type { GroupChatRepository } from '../../database/repositories/group-chat.repository.ts';
 import type { SharingSettingsRepository } from '../../database/repositories/sharing-settings.repository.ts';
 import type { TelegramSessionRepository } from '../../database/repositories/telegram-session.repository.ts';
@@ -331,17 +331,22 @@ interface TelegramSettingsDeps {
   enterScene: () => Promise<void>;
 }
 
-/** `callSettingsRepo` is passed only when the bot can place calls; without it the calls category is hidden. */
+export interface SettingsCallbackDeps {
+  prefsService: NotificationPreferencesService;
+  /** Passed only when the bot can place calls; without it the calls category is hidden. */
+  callSettingsRepo?: CallSettingsStore;
+  sharingSettingsRepo?: SharingSettingsRepository;
+  userRepo?: UserRepository;
+  telegramDeps?: TelegramSettingsDeps;
+}
+
 export async function handleSettingsCallback(
   ctx: BotCallbackContext,
   user: User,
   subAction: string,
-  prefsService: NotificationPreferencesService,
-  callSettingsRepo?: CallSettingsRepository,
-  sharingSettingsRepo?: SharingSettingsRepository,
-  userRepo?: UserRepository,
-  telegramDeps?: TelegramSettingsDeps,
+  deps: SettingsCallbackDeps,
 ): Promise<void> {
+  const { prefsService, callSettingsRepo, sharingSettingsRepo, userRepo, telegramDeps } = deps;
   const lang = (user.language ?? 'en') as 'en' | 'ru';
 
   if (subAction === 'close') {

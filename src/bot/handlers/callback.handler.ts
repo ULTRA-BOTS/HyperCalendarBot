@@ -1545,16 +1545,13 @@ export function createCallbackHandler(
             },
           }
         : undefined;
-    return handleSettingsCallback(
-      ctx,
-      user,
-      payload,
+    return handleSettingsCallback(ctx, user, payload, {
       prefsService,
       callSettingsRepo,
       sharingSettingsRepo,
       userRepo,
-      tgDeps,
-    );
+      telegramDeps: tgDeps,
+    });
   });
 
   // Geo-location timezone: confirm update
