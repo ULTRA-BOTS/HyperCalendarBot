@@ -2,11 +2,12 @@
 // Deletes need a tap on a list the bot rendered itself: the model's own wording never approves one.
 
 import { TZDate } from '@date-fns/tz';
-import { format } from 'date-fns';
+import { format, parseISO } from 'date-fns';
 import { enUS, ru } from 'date-fns/locale';
 import { InlineKeyboard } from 'gramio';
 import { type Lang, t } from '../../config/constants.ts';
 import type { CalendarEvent } from '../../database/types.ts';
+import { allDayCalendarDate } from '../../utils/date.ts';
 
 /** One event on a delete confirmation, with what the delete call needs to reach it. */
 export interface DeleteTarget {
@@ -15,10 +16,15 @@ export interface DeleteTarget {
   /** Set when a secretary deletes from the owner's calendar. */
   ownerId?: number;
   title: string;
+  /** The event's own start and end; a series carries its next occurrence while it has one. */
   startAt: string;
   endAt: string | null;
   allDay: boolean;
   recurring: boolean;
+  /** A series with no date found ahead: listed by its first date, which is not a day to picture. */
+  noNextDate: boolean;
+  /** Someone else's event the user accepted: the delete declines it and the organizer keeps it. */
+  declines: boolean;
   /** Already over when the confirmation was built; only the explicit "including past" choice deletes it. */
   past: boolean;
 }
@@ -112,7 +118,10 @@ export function consumeDeleteApproval(actorId: number, chatId: number, eventId: 
 /** "вт, 29 сентября, 12:30–13:30" in the user's current zone; the year only when it is not this year's. */
 export function formatTargetWhen(target: DeleteTarget, timezone: string, lang: Lang, now: number): string {
   const locale = lang === 'ru' ? ru : enUS;
-  const start = new TZDate(target.startAt, timezone);
+  // An all-day value is a calendar date, not an instant: read west of UTC it would show the day before.
+  const start = target.allDay
+    ? parseISO(allDayCalendarDate(target.startAt, timezone))
+    : new TZDate(target.startAt, timezone);
   const sameYear = start.getFullYear() === new TZDate(now, timezone).getFullYear();
   const day = format(
     start,
@@ -147,7 +156,10 @@ export function deleteConfirmationKeyboard(token: string, targets: DeleteTarget[
   const upcoming = targets.filter((target) => !target.past).length;
   const keyboard = new InlineKeyboard();
   if (upcoming === targets.length) {
-    keyboard.text(tr.deleteButton(upcoming), `dlc:${token}:u`).row();
+    // A lone series reads like one date with a count of one, so its button says what goes.
+    const series = targets.length === 1 && targets[0]?.recurring ? targets[0] : null;
+    const seriesLabel = series?.declines ? tr.declineSeriesButton : tr.deleteSeriesButton;
+    keyboard.text(series ? seriesLabel : tr.deleteButton(upcoming), `dlc:${token}:u`).row();
   } else {
     if (upcoming > 0) keyboard.text(tr.deleteUpcomingOnlyButton(upcoming), `dlc:${token}:u`).row();
     const all = upcoming > 0 ? tr.deleteIncludingPastButton(targets.length) : tr.deletePastButton(targets.length);
@@ -158,28 +170,42 @@ export function deleteConfirmationKeyboard(token: string, targets: DeleteTarget[
 
 /**
  * The turn the AI gets after a tap. The deletes are already done, so it must report them, not
- * repeat them; the local date of the first upcoming deleted event is the day to picture.
+ * repeat them; the local date of the first upcoming deleted event (today, while it is running) is
+ * the day to picture. A series is named as one: the answer validator reads this turn and has no
+ * other sign that it was one.
  */
 export function deleteReportForAgent(
   outcome: { deleted: DeleteTarget[]; kept: DeleteTarget[]; failed: DeleteTarget[] },
   timezone: string,
+  now = Date.now(),
 ): string {
-  const describe = (targets: DeleteTarget[]): string =>
+  const dayOf = (target: DeleteTarget): string =>
+    target.allDay
+      ? allDayCalendarDate(target.startAt, timezone)
+      : format(new TZDate(target.startAt, timezone), 'yyyy-MM-dd');
+  const describe = (targets: DeleteTarget[], done: boolean): string =>
     targets.length === 0
       ? 'none'
       : targets
-          .map(
-            (target) =>
-              `#${target.eventId} «${target.title}» (${format(new TZDate(target.startAt, timezone), 'yyyy-MM-dd HH:mm')} local)`,
-          )
+          .map((target) => {
+            const when = target.allDay
+              ? `${dayOf(target)}, all day`
+              : `${dayOf(target)} ${format(new TZDate(target.startAt, timezone), 'HH:mm')} local`;
+            const series = target.recurring ? '; recurring series, every date of it' : '';
+            const declined =
+              done && target.declines ? '; an invitation, declined for the user, the organizer keeps it' : '';
+            return `#${target.eventId} «${target.title}» (${when}${series}${declined})`;
+          })
           .join('; ');
-  const upcoming = outcome.deleted.find((target) => !target.past);
-  const day = upcoming ? format(new TZDate(upcoming.startAt, timezone), 'yyyy-MM-dd') : null;
+  const upcoming = outcome.deleted.find((target) => !target.past && !target.noNextDate);
+  const today = format(new TZDate(now, timezone), 'yyyy-MM-dd');
+  const startDay = upcoming ? dayOf(upcoming) : null;
+  const day = startDay !== null && startDay < today ? today : startDay;
   return [
     '[Delete confirmation] The user tapped the bot’s delete list. The bot already did the deletes:',
-    `Deleted: ${describe(outcome.deleted)}.`,
-    `Kept (past, not chosen): ${describe(outcome.kept)}.`,
-    `Failed: ${describe(outcome.failed)}.`,
+    `Deleted: ${describe(outcome.deleted, true)}.`,
+    `Kept (past, not chosen): ${describe(outcome.kept, false)}.`,
+    `Failed: ${describe(outcome.failed, false)}.`,
     'Do not call delete_event for these events. Tell the user the result briefly.',
     day ? `If you show a picture, show ${day}.` : 'Do not show a picture of a past day.',
   ].join('\n');

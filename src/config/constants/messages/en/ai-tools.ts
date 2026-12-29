@@ -63,8 +63,10 @@ export const enAiTools = {
       deleteConfirmPastNote: (count: number) =>
         `⚠️ ${count} of them already ended. They are deleted only with “Including past”.`,
       deletePastMark: 'already ended',
-      deleteRecurringMark: 'recurring series',
+      deleteRecurringMark: 'whole series',
       deleteButton: (count: number) => `🗑 Delete (${count})`,
+      deleteSeriesButton: '🗑 Delete whole series',
+      declineSeriesButton: '🗑 Remove whole series for me',
       deleteUpcomingOnlyButton: (count: number) => `🗑 Upcoming only (${count})`,
       deleteIncludingPastButton: (count: number) => `Including past (${count})`,
       deletePastButton: (count: number) => `🗑 Delete past (${count})`,

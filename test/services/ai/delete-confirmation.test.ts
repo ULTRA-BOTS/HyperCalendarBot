@@ -10,6 +10,7 @@ import { EventRepository } from '../../../src/database/repositories/event.reposi
 import { EventReminderRepository } from '../../../src/database/repositories/event-reminder.repository.ts';
 import { HolidayRepository } from '../../../src/database/repositories/holiday.repository.ts';
 import { NotificationPreferencesRepository } from '../../../src/database/repositories/notification-preferences.repository.ts';
+import { ParticipantRepository } from '../../../src/database/repositories/participant.repository.ts';
 import { UserRepository } from '../../../src/database/repositories/user.repository.ts';
 import { runMigrations } from '../../../src/database/schema.ts';
 import type { User } from '../../../src/database/types.ts';
@@ -72,6 +73,7 @@ describe('bot-rendered delete confirmation', () => {
       messageText: '',
       isGroup: false,
       eventService,
+      participantRepo: new ParticipantRepository(db),
       holidayService: new HolidayService(new HolidayRepository(db)),
       chatHistory: new ChatHistoryRepository(db),
       userRepo: new UserRepository(db),
@@ -395,5 +397,201 @@ describe('bot-rendered delete confirmation', () => {
     expect(markups).toHaveLength(1);
     expect(markups[0]!.chatId).toBe(ACTOR);
     expect(markups[0]!.markup?.inline_keyboard.flat().length).toBeGreaterThan(0);
+  });
+
+  // 2026-12-28: a class every second day since 5 December was listed by that first date, the tap
+  // meant for tomorrow removed every date, and the report to the model named 5 December.
+  describe('a recurring series on the list', () => {
+    const WHOLE = 'вся серия, все даты';
+    const EVERY_SECOND_DAY = 'FREQ=DAILY;INTERVAL=2;UNTIL=20261231T225959Z';
+
+    beforeEach(() => {
+      setSystemTime(new Date('2026-12-28T21:33:00Z'));
+    });
+
+    const classes = (userId = ACTOR, rule = EVERY_SECOND_DAY) =>
+      eventService.createEvent({
+        user_id: userId,
+        title: 'Занятие',
+        start_at: '2026-12-05T11:30:00.000Z',
+        end_at: '2026-12-05T14:30:00.000Z',
+        timezone: 'Europe/Belgrade',
+        recurrence_rule: rule,
+      }).id;
+
+    async function listOf(eventId: number): Promise<Sent> {
+      const result = await executeTool(context(), 'ask_user', {
+        question: 'Удалить?',
+        options: ['Да', 'Нет'],
+        event_ids: [eventId],
+      });
+      expect(result.success).toBe(true);
+      return sent.at(-1)!;
+    }
+
+    async function tapFirst(message: Sent): Promise<string> {
+      await callbackHandler()(tap(message.buttons[0]!.data, message));
+      return continuations.at(-1)!.text;
+    }
+
+    test('the list and the report give the next date and say every date goes', async () => {
+      const id = classes();
+      const message = await listOf(id);
+      expect(message.text).toContain(`«Занятие» — вт, 29 декабря, 12:30–15:30 · ${WHOLE}`);
+      expect(message.text).not.toContain('5 декабря');
+      expect(message.buttons[0]!.label).toBe('🗑 Удалить всю серию');
+
+      const report = await tapFirst(message);
+      expect(report).toContain(`#${id} «Занятие» (2026-12-29 12:30 local; recurring series, every date of it)`);
+      expect(report).toContain('If you show a picture, show 2026-12-29.');
+      expect(alive(id)).toBe(false);
+    });
+
+    test('an accepted invitation series is listed and reported the same way, and declined', async () => {
+      const id = classes(OTHER_MEMBER);
+      const participants = new ParticipantRepository(db);
+      participants.add(id, ACTOR, 'accepted');
+      const message = await listOf(id);
+      expect(message.text).toContain(`«Занятие» — вт, 29 декабря, 12:30–15:30 · ${WHOLE}`);
+      expect(message.buttons[0]!.label).toBe('🗑 Убрать всю серию у себя');
+
+      const report = await tapFirst(message);
+      expect(report).toContain(
+        '(2026-12-29 12:30 local; recurring series, every date of it; an invitation, declined for the user, the organizer keeps it)',
+      );
+      expect(report).toContain('If you show a picture, show 2026-12-29.');
+      expect(participants.findByEventAndUser(id, ACTOR)?.status).toBe('declined');
+      expect(eventService.getEvent(id, OTHER_MEMBER)).not.toBeNull();
+    });
+
+    test('a cancelled date is skipped', async () => {
+      const id = classes();
+      eventService.cancelOccurrence(id, ACTOR, '2026-12-29T11:30:00.000Z');
+      expect((await listOf(id)).text).toContain('«Занятие» — чт, 31 декабря, 12:30–15:30');
+    });
+
+    test('a moved date is shown where it moved to', async () => {
+      const id = classes();
+      new EventRepository(db).createException(id, {
+        user_id: ACTOR,
+        title: 'Занятие',
+        start_at: '2026-12-30T10:00:00.000Z',
+        end_at: '2026-12-30T13:00:00.000Z',
+        timezone: 'Europe/Belgrade',
+        original_start_at: '2026-12-29T11:30:00.000Z',
+      });
+      expect((await listOf(id)).text).toContain('«Занятие» — ср, 30 декабря, 11:00–14:00');
+    });
+
+    test('an all-day series falling today shows today, not the next year', async () => {
+      const id = eventService.createEvent({
+        user_id: ACTOR,
+        title: 'Годовщина',
+        start_at: '2000-12-27T23:00:00.000Z',
+        all_day: true,
+        timezone: 'Europe/Belgrade',
+        recurrence_rule: 'FREQ=YEARLY',
+      }).id;
+      expect((await listOf(id)).text).toContain(`«Годовщина» — пн, 28 декабря · ${WHOLE}`);
+    });
+
+    test('a date moved months ahead does not hide a nearer one', async () => {
+      const id = classes(ACTOR, 'FREQ=WEEKLY');
+      new EventRepository(db).createException(id, {
+        user_id: ACTOR,
+        title: 'Занятие',
+        start_at: '2027-04-01T10:00:00.000Z',
+        end_at: '2027-04-01T13:00:00.000Z',
+        timezone: 'Europe/Belgrade',
+        original_start_at: '2027-01-09T11:30:00.000Z',
+      });
+      expect((await listOf(id)).text).toContain('«Занятие» — сб, 2 января 2027, 12:30–15:30');
+    });
+
+    test('a date years ahead is still found, so the series is not taken for a finished one', async () => {
+      const id = classes(ACTOR, 'FREQ=YEARLY;INTERVAL=6;COUNT=2');
+      expect((await listOf(id)).text).toContain(`«Занятие» — вс, 5 декабря 2032, 12:30–15:30 · ${WHOLE}`);
+    });
+
+    test('a rule repeating more than daily is listed by its first date without being expanded', async () => {
+      for (const rule of [
+        'FREQ=SECONDLY',
+        'FREQ=HOURLY;COUNT=999',
+        'FREQ=DAILY;BYHOUR=+1,2',
+        'FREQ=MONTHLY;INTERVAL=-1',
+        'FREQ=DAILY;INTERVAL=',
+        'FREQ=DAILY;INTERVAL=1,2',
+        'FREQ=DAILY;FREQ=SECONDLY',
+      ]) {
+        const id = classes(ACTOR, rule);
+        const message = await listOf(id);
+        // Not searched is not the same as over: no "already ended" mark.
+        expect(message.text).toContain(`«Занятие» — сб, 5 декабря, 12:30–15:30 · ${WHOLE}`);
+      }
+    });
+
+    test('a date still running since yesterday asks for the picture of today', async () => {
+      // 00:30 on 30 December in Belgrade, inside the 23:00–01:00 date of the 29th.
+      setSystemTime(new Date('2026-12-29T23:30:00Z'));
+      const id = eventService.createEvent({
+        user_id: ACTOR,
+        title: 'Дежурство',
+        start_at: '2026-12-22T22:00:00.000Z',
+        end_at: '2026-12-23T00:00:00.000Z',
+        timezone: 'Europe/Belgrade',
+        recurrence_rule: 'FREQ=WEEKLY',
+      }).id;
+      const message = await listOf(id);
+      expect(message.text).toContain('вт, 29 декабря, 23:00–01:00');
+      expect(await tapFirst(message)).toContain('If you show a picture, show 2026-12-30.');
+    });
+
+    test('a past invitation left alone is not reported as declined', async () => {
+      const past = eventService.createEvent({
+        user_id: OTHER_MEMBER,
+        title: 'Встреча',
+        start_at: '2026-12-01T10:00:00.000Z',
+        end_at: '2026-12-01T11:00:00.000Z',
+        timezone: 'Europe/Belgrade',
+      }).id;
+      new ParticipantRepository(db).add(past, ACTOR, 'accepted');
+      const own = classes();
+      await executeTool(context(), 'ask_user', { question: 'Удалить?', options: ['Да'], event_ids: [past, own] });
+      const report = await tapFirst(sent.at(-1)!);
+      expect(report).toContain(`Kept (past, not chosen): #${past} «Встреча» (2026-12-01 11:00 local).`);
+      expect(report).not.toContain('declined for the user');
+    });
+
+    test('a rule that cannot be expanded still lists the series, by its first date', async () => {
+      const id = classes();
+      db.run("UPDATE events SET recurrence_rule = 'FREQ=WEEKLY;BYDAY=XX' WHERE id = ?", [id]);
+      expect((await listOf(id)).text).toContain(`«Занятие» — сб, 5 декабря, 12:30–15:30 · ${WHOLE}`);
+    });
+
+    test('an all-day date stored as UTC midnight keeps its calendar date west of UTC', async () => {
+      user = { ...user, timezone: 'America/New_York' };
+      // 20:00 on 28 December in New York.
+      setSystemTime(new Date('2026-12-29T01:00:00Z'));
+      const id = eventService.createEvent({
+        user_id: ACTOR,
+        title: 'Годовщина',
+        start_at: '2000-12-28T00:00:00.000Z',
+        all_day: true,
+        timezone: 'America/New_York',
+        recurrence_rule: 'FREQ=YEARLY',
+      }).id;
+      const message = await listOf(id);
+      expect(message.text).toContain(`«Годовщина» — пн, 28 декабря · ${WHOLE}`);
+      expect(await tapFirst(message)).toContain('(2026-12-28, all day; recurring series, every date of it)');
+    });
+
+    test('a series with no date left is past: its first date, its own button and no picture', async () => {
+      const id = classes(ACTOR, 'FREQ=DAILY;INTERVAL=2;UNTIL=20261211T225959Z');
+      const message = await listOf(id);
+      expect(message.text).toContain(`«Занятие» — сб, 5 декабря, 12:30–15:30 · уже прошло, ${WHOLE}`);
+      expect(message.buttons.map((button) => button.label)).toEqual(['🗑 Удалить прошедшие (1)', 'Отмена']);
+      expect(await tapFirst(message)).toContain('Do not show a picture of a past day.');
+      expect(alive(id)).toBe(false);
+    });
   });
 });

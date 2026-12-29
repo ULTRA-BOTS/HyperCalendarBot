@@ -68,8 +68,10 @@ export const ruAiTools = {
       deleteConfirmPastNote: (count: number) =>
         `⚠️ Уже прошли: ${count}. Их удаляю, только если выбрать «Вкл. прошедшие».`,
       deletePastMark: 'уже прошло',
-      deleteRecurringMark: 'повторяющаяся серия',
+      deleteRecurringMark: 'вся серия, все даты',
       deleteButton: (count: number) => `🗑 Удалить (${count})`,
+      deleteSeriesButton: '🗑 Удалить всю серию',
+      declineSeriesButton: '🗑 Убрать всю серию у себя',
       deleteUpcomingOnlyButton: (count: number) => `🗑 Только предстоящие (${count})`,
       deleteIncludingPastButton: (count: number) => `Вкл. прошедшие (${count})`,
       deletePastButton: (count: number) => `🗑 Удалить прошедшие (${count})`,
