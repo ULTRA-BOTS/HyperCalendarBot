@@ -310,4 +310,47 @@ describe('a message with only a clock time', () => {
     const turn = resolveTurnDayReferences('завтра в 9 по нью-йорку', [], WEDNESDAY_MORNING, TZ);
     expect(turn && [...turn.allowedDates].sort()).toEqual(['2026-09-16', '2026-09-17', '2026-09-18']);
   });
+
+  test('only a real IANA zone, in any case, is a zone; an abbreviation with a slash is not (#663)', () => {
+    for (const text of ['Созвон в 18:30 europe/moscow', 'Созвон в 18:30 america/argentina/buenos_aires'])
+      expect(timeOnlyToday(text, WEDNESDAY_MORNING, TZ)).toBeNull();
+    for (const text of ['18:30 обсудить CI/CD', 'в 18:30 доклад про AI/ML', '18:30 TCP/IP лекция']) {
+      expect(timeOnlyToday(text, WEDNESDAY_MORNING, TZ)?.allowedDates).toEqual(new Set(['2026-09-16']));
+    }
+    const release = resolveTurnDayReferences('завтра релиз в 18:00, AI/ML', [], WEDNESDAY_MORNING, TZ);
+    expect(release && [...release.allowedDates]).toEqual(['2026-09-17']);
+    const moscow = resolveTurnDayReferences('завтра в 9 europe/moscow', [], WEDNESDAY_MORNING, TZ);
+    expect(moscow && [...moscow.allowedDates].sort()).toEqual(['2026-09-16', '2026-09-17', '2026-09-18']);
+  });
+
+  test('a duration after "в" is no hour: "в 7 месяцев", "в 3 года" (#663)', () => {
+    const halfPastMidnight = new Date('2026-09-15T22:30:00Z');
+    for (const text of [
+      'прививка в 7 месяцев',
+      'ребёнок пошёл в 3 года',
+      'отпуск раз в год, в 2 недели длиной',
+      'кризис в 7 лет',
+      'у сына в 11 месяцев зубы',
+    ])
+      expect(timeOnlyToday(text, halfPastMidnight, TZ)).toBeNull();
+    // An hour word keeps an hour an hour.
+    expect(timeOnlyToday('в 7 часов собрание', halfPastMidnight, TZ)?.allowedDates).toEqual(new Set(['2026-09-16']));
+  });
+
+  test('an English whole hour with am or pm is read (#642)', () => {
+    // 11:00 local: 7 pm is still ahead, so only today is allowed.
+    const eleven = new Date('2026-09-16T09:00:00Z');
+    for (const text of ['Meeting at 7 pm', 'Meeting at 7pm', 'Meeting at 7 P.M.']) {
+      expect(timeOnlyToday(text, eleven, TZ)?.allowedDates).toEqual(new Set(['2026-09-16']));
+    }
+    expect(timeOnlyToday('Meeting at 7 pm', eleven, TZ)?.references[0]?.phrase).toBe('7 pm');
+    // 08:00 local: 7 am has passed, so the past-event flow decides; nothing is imposed.
+    const eight = new Date('2026-09-16T06:00:00Z');
+    expect(timeOnlyToday('Run at 7 am', eight, TZ)).toBeNull();
+    // 12 am is midnight, the start of tomorrow; 12 pm is noon today.
+    expect(timeOnlyToday('call at 12 am', eight, TZ)).toBeNull();
+    expect(timeOnlyToday('call at 12 pm', eight, TZ)?.allowedDates).toEqual(new Set(['2026-09-16']));
+    // A Russian "в" before an English hour reads the hour once, with its "pm".
+    expect(timeOnlyToday('встреча в 7 pm', eleven, TZ)?.allowedDates).toEqual(new Set(['2026-09-16']));
+  });
 });

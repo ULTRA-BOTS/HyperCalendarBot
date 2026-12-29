@@ -117,8 +117,17 @@ const RELATIVE_STEMS: [prefix: string, word: string][] = [
 const NEXT_MARKER = /^(?:следующ|будущ)|^next$/;
 const PAST_MARKER = /^(?:прошл|прошедш)|^(?:был|была|было|были|last|past|previous|was|were)$/;
 const THIS_MARKER = /^(?:этот|эту|этой|this)$/;
-/** Words that make the day unpinnable: recurrence, offsets, "after", ordinals handled separately. */
-const OPEN_WORD = /^(?:кажд|ежедневн|еженедел|позапрошл)|^(?:через|после|every|each|daily|weekly|after)$/;
+/** Words that make the day unpinnable: recurrence, offsets, ordinals handled separately. */
+const OPEN_WORD = /^(?:кажд|ежедневн|еженедел|позапрошл)|^(?:every|each|daily|weekly)$/;
+/**
+ * "после среды", "через два дня", "after the weekend": an offset from a day is unpinnable, but
+ * "во вторник после обеда" or "в среду после работы" only places the time within the named day.
+ */
+const OFFSET_WORD = /^(?:через|после|after)$/;
+/** Lengths of time longer than a day, as whole words: "недели", "месяцев", "года", "лет", "суток". */
+const DURATION_UNIT = 'недел\\p{L}*|месяц\\p{L}*|год(?:а|у|ом|ы|ов|ам|ами|ах)?|лет|сут(?:ки|ок|кам|ками|ках)';
+/** Day and period words an offset may count from: "дня", "недель", "лет", "days" — not "деньги". */
+const OFFSET_UNIT = new RegExp(`^(?:дн(?:я|ей|и|ям|ями|ях)|день|${DURATION_UNIT}|days?)$`, 'u');
 // "втор…" and "пят…" need their ordinal endings: the bare stems also start "вторник" and "пятница".
 const ORDINAL_WORD =
   /^(?:перв|втор(?:ой|ая|ую|ое|ого|ому|ым|ом|ые|ых)$|трет|четв[её]рт|пят(?:ый|ая|ую|ое|ого|ому|ым|ом|ые|ых)$|последн)|^(?:first|second|third|fourth|fifth)$/;
@@ -132,8 +141,20 @@ const FOREIGN_ZONE = /(?:^|[^\p{L}])[Пп]о\s+[А-ЯЁA-Z]/u;
 /** Zone abbreviations as whole lower-case tokens; a closed list, since "GPT" or "MEET" is no zone. */
 const ZONE_ABBREVIATION =
   /^(?:мск|msk|utc|gmt|pst|pdt|est|edt|cst|cdt|mst|mdt|hst|hdt|akst|akdt|cet|cest|eet|eest|bst|ist|pkt|ict|wib|sgt|hkt|pht|kst|jst|awst|acst|acdt|aest|aedt|nzst|nzdt)$/;
-/** "America/New_York", "Asia/Tokyo": an IANA zone name. */
-const IANA_ZONE = /(?<![\p{L}/])[A-Z][A-Za-z]+\/[A-Z][A-Za-z_]+/u;
+/** "America/New_York", "europe/moscow": a candidate IANA zone name, checked against the runtime's zone list. */
+const IANA_CANDIDATE = /(?<![\p{L}\d/])[A-Za-z]+(?:\/[A-Za-z][A-Za-z\d_+-]*){1,2}(?![\p{L}\d/])/gu;
+
+/** Whether a word with a slash is a time zone the runtime knows ("CI/CD", "AI/ML" are not). */
+function isTimeZone(name: string): boolean {
+  try {
+    new Intl.DateTimeFormat('en', { timeZone: name });
+    return true;
+  } catch {
+    // An unknown zone throws a RangeError: the word is no zone.
+    return false;
+  }
+}
+
 /**
  * "в 23:30 по нью-йорку", "в 23:30 по токийскому времени с Анной": a hyphenated lower-case place
  * ending the phrase, or any place followed by "времени". A plain word ending the phrase
@@ -147,7 +168,7 @@ function mentionsOtherZone(text: string): boolean {
   const lower = text.toLowerCase();
   return (
     FOREIGN_ZONE.test(text) ||
-    IANA_ZONE.test(text) ||
+    [...text.matchAll(IANA_CANDIDATE)].some((match) => isTimeZone(match[0])) ||
     TIME_BY_PLACE.test(lower) ||
     tokens(lower).some((token) => ZONE_ABBREVIATION.test(token.word))
   );
@@ -282,6 +303,28 @@ function tokens(text: string): Token[] {
   return [...text.matchAll(/[\p{L}]+/gu)].map((match, index) => ({ word: match[0], index }));
 }
 
+/** Whether a word names a day or a span of days that "после"/"через" can count from. */
+function isDayOrPeriodWord(word: string): boolean {
+  return (
+    WEEKDAY_FORMS.has(word) ||
+    RELATIVE_WORDS.has(word) ||
+    RELATIVE_STEMS.some(([prefix]) => word.startsWith(prefix)) ||
+    PERIOD_WORD.test(word) ||
+    OFFSET_UNIT.test(word) ||
+    monthIndex(word) >= 0
+  );
+}
+
+/** "через два дня", "после среды", "after the weekend": an offset counted from a day, within two words. */
+function hasDayOffset(text: string): boolean {
+  const words = tokens(text);
+  return words.some(
+    (token) =>
+      OFFSET_WORD.test(token.word) &&
+      words.slice(token.index + 1, token.index + 3).some((next) => isDayOrPeriodWord(next.word)),
+  );
+}
+
 /** Read the day words of one message relative to `now` in `timezone`. */
 export function readDayContent(text: string, now: Date, timezone: string): DayContent {
   // "the day after tomorrow" names one day; read as a whole so "after" does not open it.
@@ -302,7 +345,10 @@ export function readDayContent(text: string, now: Date, timezone: string): DayCo
   const night = hour < 5;
 
   // A month without a day ("в октябре") cannot be pinned; "may" is left out as the English verb.
-  let open = has(OPEN_WORD) || words.some((token) => token.word !== 'may' && monthIndex(token.word) >= 0);
+  let open =
+    has(OPEN_WORD) ||
+    hasDayOffset(normalized) ||
+    words.some((token) => token.word !== 'may' && monthIndex(token.word) >= 0);
   const references: (DayReference & { base: string; before: string | undefined })[] = [];
   for (const token of words) {
     const before = words[token.index - 1]?.word;
@@ -673,10 +719,16 @@ const CLOCK_TIMES =
  */
 const BARE_HOUR =
   /(?<![\p{L}\d])в\s+([01]?\d|2[0-3])(?:\s*(?:час[аов]*|ч)(?!\p{L}))?(?:\s*(утра|дня|вечера|ночи)(?!\p{L}))?(?=$|[\s;!?)]|[.,](?!\d))/gu;
-/** "раз в 3 дня", "в 2 раза", "в 3 подхода": a count or a measure, not a clock time. */
+/** "7 pm", "11am", "7 p.m.": an English whole hour with its half of the day. */
+const MERIDIEM_HOUR = /(?<![\p{L}\d:.])(1[0-2]|0?[1-9])\s*(a\.?m\.?|p\.?m\.?)(?!\p{L})/gu;
+/** "в 7 pm": the hour is read with its "pm" by MERIDIEM_HOUR, not as a bare hour. */
+const MERIDIEM_AFTER = /^\s*[ap]\.?m\.?(?!\p{L})/u;
+/** "раз в 3 дня", "в 2 раза", "в 3 подхода", "в 7 месяцев": a count, a measure or an age, not a clock time. */
 const COUNT_BEFORE = /(?<![\p{L}])раз\s*$/u;
-const COUNT_AFTER =
-  /^\s*(?:раза?|подход\p{L}*|шаг\p{L}*|человек\p{L}*|км|километр\p{L}*|метр\p{L}*|литр\p{L}*|минут\p{L}*|штук\p{L}*|процент\p{L}*)(?![\p{L}])/u;
+const COUNT_AFTER = new RegExp(
+  `^\\s*(?:раза?|подход\\p{L}*|шаг\\p{L}*|человек\\p{L}*|км|километр\\p{L}*|метр\\p{L}*|литр\\p{L}*|минут\\p{L}*|штук\\p{L}*|процент\\p{L}*|${DURATION_UNIT})(?![\\p{L}])`,
+  'u',
+);
 /**
  * "в 7 классе", "в 3 корпусе", "в 5 ряду": a number naming a place, whose noun is in the locative.
  * "в 7 собрание" keeps its hour; a noun this also skips ("в 10 кофе") only loses the constraint.
@@ -740,7 +792,12 @@ export function timeOnlyToday(text: string, now: Date, timezone: string): DayRef
     const after = normalized.slice(start + match[0].length);
     // A bare "в 7" before a numbered place names the place; "в 7 часов"/"в 7 утра" is an hour.
     const place = /\d$/.test(match[0]) && NUMBERED_PLACE.test(after);
-    if (COUNT_BEFORE.test(before) || COUNT_AFTER.test(after) || place) continue;
+    if (COUNT_BEFORE.test(before) || COUNT_AFTER.test(after) || MERIDIEM_AFTER.test(after) || place) continue;
+    const hour = clockHour(Number(match[1]), match[2]);
+    if (hour === null) return null;
+    minutes.push({ phrase: match[0], at: hour * 60 });
+  }
+  for (const match of normalized.matchAll(MERIDIEM_HOUR)) {
     const hour = clockHour(Number(match[1]), match[2]);
     if (hour === null) return null;
     minutes.push({ phrase: match[0], at: hour * 60 });
