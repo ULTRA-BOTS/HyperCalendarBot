@@ -636,12 +636,12 @@ export const MSG = {
         deleteKeptPast: (count: number) => `Past events kept: ${count}`,
         deleteFailed: (titles: string) => `⚠️ Not deleted: ${titles}`,
         deleteCancelled: '❌ Cancelled, nothing was deleted.',
-        dayImageSent: (date: string) => `Day calendar image for ${date} has been sent to the chat.`,
+        dayImageSent: (day: string) => `Calendar for ${day} — the picture is in the chat.`,
         weekImageSent: (week: string) => `Calendar for ${week} — the picture is in the chat.`,
-        monthImageSent: (month: string) => `Monthly calendar image for ${month} has been sent to the chat.`,
+        monthImageSent: (month: string) => `${month} — the calendar picture is in the chat.`,
         dayImageFailed: (date: string) => `Failed to render or send the day image for ${date}.`,
-        dayImageSentInstead: (date: string, requested: string) =>
-          `Day calendar image for ${date} has been sent to the chat instead of the past day ${requested}: ${date} is the nearest upcoming day with the changes just made.`,
+        dayImageSentInstead: (day: string, requested: string) =>
+          `Calendar for ${day} — the picture is in the chat instead of the past day ${requested}: ${day} is the nearest upcoming day with the changes just made.`,
         weekImageFailed: (weekStart: string) => `Failed to render or send the weekly image starting ${weekStart}.`,
         monthImageFailed: (month: string) => `Failed to render or send the monthly image for ${month}.`,
         callQueued: 'Call queued. You will receive a voice call shortly.',
@@ -1663,12 +1663,12 @@ export const MSG = {
         deleteKeptPast: (count: number) => `Прошедшие не тронуты: ${count}`,
         deleteFailed: (titles: string) => `⚠️ Не удалось удалить: ${titles}`,
         deleteCancelled: '❌ Отменено, ничего не удалено.',
-        dayImageSent: (date: string) => `Картинка календаря за ${date} отправлена в чат.`,
+        dayImageSent: (day: string) => `Календарь на ${day} — картинка в чате.`,
         weekImageSent: (week: string) => `Календарь на ${week} — картинка в чате.`,
-        monthImageSent: (month: string) => `Картинка месячного календаря за ${month} отправлена в чат.`,
+        monthImageSent: (month: string) => `${month} — картинка календаря в чате.`,
         dayImageFailed: (date: string) => `Не удалось отрендерить или отправить картинку за ${date}.`,
-        dayImageSentInstead: (date: string, requested: string) =>
-          `Картинка календаря за ${date} отправлена в чат вместо прошедшего дня ${requested}: ${date} — ближайший предстоящий день с только что внесёнными изменениями.`,
+        dayImageSentInstead: (day: string, requested: string) =>
+          `Календарь на ${day} — картинка в чате вместо прошедшего дня ${requested}: ${day} — ближайший предстоящий день с только что внесёнными изменениями.`,
         weekImageFailed: (weekStart: string) =>
           `Не удалось отрендерить или отправить недельную картинку с ${weekStart}.`,
         monthImageFailed: (month: string) => `Не удалось отрендерить или отправить месячную картинку за ${month}.`,

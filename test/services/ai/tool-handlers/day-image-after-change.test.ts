@@ -97,8 +97,9 @@ test('after deleting a past and an upcoming lesson, a past-day picture shows the
 
   expect(result.success).toBe(true);
   expect(renderedDates).toEqual(['2026-09-29']);
-  expect(result.output).toContain('2026-09-29');
-  expect(result.output).toContain('instead of the past day 2026-09-01');
+  expect(result.output).toBe(
+    'Calendar for September 29, 2026 — the picture is in the chat instead of the past day September 1, 2026: September 29, 2026 is the nearest upcoming day with the changes just made.',
+  );
 });
 
 test('create and update in the same run steer a past-day picture to the earliest upcoming changed day', async () => {
@@ -111,7 +112,7 @@ test('create and update in the same run steer a past-day picture to the earliest
   const result = await handleRenderDayImage(ctx, { date: '2026-09-01' });
 
   expect(renderedDates).toEqual(['2026-09-30']);
-  expect(result.output).toContain('2026-09-30');
+  expect(result.output).toContain('Calendar for September 30, 2026');
 });
 
 test('a snoozed event counts as a change for the day picture', async () => {
@@ -122,7 +123,7 @@ test('a snoozed event counts as a change for the day picture', async () => {
   const result = await handleRenderDayImage(ctx, { date: '2026-09-01' });
 
   expect(renderedDates).toEqual(['2026-09-29']);
-  expect(result.output).toContain('2026-09-29');
+  expect(result.output).toContain('Calendar for September 29, 2026');
 });
 
 test('a past-day picture in a run without changes renders the requested day', async () => {
@@ -132,7 +133,7 @@ test('a past-day picture in a run without changes renders the requested day', as
 
   expect(result.success).toBe(true);
   expect(renderedDates).toEqual(['2026-09-01']);
-  expect(result.output).toBe('Day calendar image for 2026-09-01 has been sent to the chat.');
+  expect(result.output).toBe('Calendar for September 1, 2026 — the picture is in the chat.');
 });
 
 test('a past-day picture after changes only on past days renders the requested day', async () => {
@@ -145,7 +146,7 @@ test('a past-day picture after changes only on past days renders the requested d
   const result = await handleRenderDayImage(ctx, { date: '2026-09-01' });
 
   expect(renderedDates).toEqual(['2026-09-01']);
-  expect(result.output).toBe('Day calendar image for 2026-09-01 has been sent to the chat.');
+  expect(result.output).toBe('Calendar for September 1, 2026 — the picture is in the chat.');
 });
 
 test('an upcoming-day picture is never redirected by other changed days', async () => {
@@ -167,7 +168,7 @@ test('an all-day change west of UTC counts for the day written, not the day befo
   const result = await handleRenderDayImage(ctx, { date: '2026-09-01' });
 
   expect(renderedDates).toEqual(['2026-09-29']);
-  expect(result.output).toContain('2026-09-29');
+  expect(result.output).toContain('Calendar for September 29, 2026');
 });
 
 test('a past day the user named for the picture is shown as asked, not replaced by the changed day', async () => {
@@ -179,7 +180,7 @@ test('a past day the user named for the picture is shown as asked, not replaced 
   const result = await handleRenderDayImage(ctx, { date: '2026-09-01' });
 
   expect(renderedDates).toEqual(['2026-09-01']);
-  expect(result.output).toBe('Day calendar image for 2026-09-01 has been sent to the chat.');
+  expect(result.output).toBe('Calendar for September 1, 2026 — the picture is in the chat.');
 });
 
 test('a past day the user named as the one to change still yields to the upcoming changed day', async () => {
@@ -190,7 +191,7 @@ test('a past day the user named as the one to change still yields to the upcomin
   const result = await handleRenderDayImage(ctx, { date: '2026-09-01' });
 
   expect(renderedDates).toEqual(['2026-09-29']);
-  expect(result.output).toContain('instead of the past day 2026-09-01');
+  expect(result.output).toContain('instead of the past day September 1, 2026');
 });
 
 test('a clock time alone names no day for the picture: a past-day picture still shows the change', async () => {
@@ -203,5 +204,14 @@ test('a clock time alone names no day for the picture: a past-day picture still 
   const result = await handleRenderDayImage(ctx, { date: '2026-09-01' });
 
   expect(renderedDates).toEqual(['2026-09-27']);
-  expect(result.output).toContain('instead of the past day 2026-09-01');
+  expect(result.output).toContain('instead of the past day September 1, 2026');
+});
+
+test('the Russian reply names the day as the day picture header does (#610)', async () => {
+  const { ctx } = setup();
+  ctx.user = { ...ctx.user, language: 'ru' };
+
+  const result = await handleRenderDayImage(ctx, { date: '2026-09-28' });
+
+  expect(result.output).toBe('Календарь на 28 сентября 2026 — картинка в чате.');
 });

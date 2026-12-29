@@ -14,7 +14,7 @@ export function formatTime(isoUtc: string, timezone: string): string {
 export function formatDateHeader(isoUtc: string, timezone: string, lang: string): string {
   const d = new TZDate(isoUtc, timezone);
   const locale = lang === 'ru' ? ru : enUS;
-  return format(d, 'EEEE, MMMM d', { locale });
+  return format(d, lang === 'ru' ? 'EEEE, d MMMM' : 'EEEE, MMMM d', { locale });
 }
 
 export function formatDateShort(isoUtc: string, timezone: string, lang: string): string {

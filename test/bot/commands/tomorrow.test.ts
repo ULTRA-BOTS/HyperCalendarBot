@@ -1,5 +1,7 @@
-import { describe, expect, mock, test } from 'bun:test';
+import { describe, expect, mock, setSystemTime, test } from 'bun:test';
 import { handleTomorrow } from '../../../src/bot/commands/tomorrow.ts';
+import type { BotCommandContext } from '../../../src/bot/types.ts';
+import type { EventService } from '../../../src/services/event/event-service.ts';
 
 const user = { telegram_id: 100, language: 'en' as const, timezone: 'UTC' };
 const userRu = { telegram_id: 100, language: 'ru' as const, timezone: 'UTC' };
@@ -17,6 +19,21 @@ function makeEventService(occurrences = []) {
   return {
     getEventsForDay: mock(() => occurrences),
   };
+}
+
+/** The part of the command context /tomorrow reads in a private chat. */
+interface PrivateTomorrowContext {
+  dbUser: { telegram_id: number; language: 'en' | 'ru'; timezone: string };
+  send: () => Promise<void>;
+}
+
+/** Test seams: the handler reads only the members these partial mocks provide. */
+function asCommandContext(ctx: PrivateTomorrowContext): BotCommandContext {
+  return ctx as unknown as BotCommandContext;
+}
+
+function asEventService(service: Partial<EventService>): EventService {
+  return service as unknown as EventService;
 }
 
 describe('handleTomorrow', () => {
@@ -43,6 +60,18 @@ describe('handleTomorrow', () => {
 
     const text = (ctx.send.mock.calls[0] as unknown[])[0] as string;
     expect(text).toContain('Нет событий');
+  });
+
+  test('the Russian day header names the day before the month (#530)', async () => {
+    setSystemTime(new Date('2026-09-04T02:00:00Z'));
+    try {
+      const ctx = makeCtx({ dbUser: { ...userRu, timezone: 'Europe/Belgrade' } });
+      await handleTomorrow(asCommandContext(ctx), asEventService(makeEventService()));
+      const text = (ctx.send.mock.calls[0] as unknown[])[0] as string;
+      expect(text).toContain('📅 суббота, 5 сентября');
+    } finally {
+      setSystemTime();
+    }
   });
 
   test('does not call sendPhoto when no renderService', async () => {

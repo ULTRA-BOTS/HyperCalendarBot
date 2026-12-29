@@ -345,6 +345,11 @@ describe('formatDateHeader', () => {
     expect(result).toContain('March');
     expect(result).toContain('11');
   });
+
+  test('Russian puts the day before the month; English keeps month first (#530)', () => {
+    expect(formatDateHeader('2026-09-05T12:00:00Z', 'UTC', 'ru')).toBe('суббота, 5 сентября');
+    expect(formatDateHeader('2026-09-05T12:00:00Z', 'UTC', 'en')).toBe('Saturday, September 5');
+  });
 });
 
 describe('formatTimeWithTimezones', () => {

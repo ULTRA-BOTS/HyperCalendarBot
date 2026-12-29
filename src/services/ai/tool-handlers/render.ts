@@ -7,7 +7,7 @@ import { getDayRangeUtc, getWeekRangeUtc, localCalendarDate } from '../../../uti
 import { logger } from '../../../utils/logger.ts';
 import { getTheme } from '../../../worker/templates/themes.ts';
 import { enrichAgenda } from '../../event/agenda-enrichment.ts';
-import { formatWeekLabel } from '../../image/data-mapper.ts';
+import { formatDayLabel, formatMonthLabel, formatWeekLabel } from '../../image/data-mapper.ts';
 import { renderDayImage } from '../../image/render-day.ts';
 import { renderMonthImage } from '../../image/render-month.ts';
 import { renderWeekImage } from '../../image/render-week.ts';
@@ -125,7 +125,9 @@ export async function handleRenderDayImage(
     schedulePinFireAndForget(ctx, sent.message_id);
     return {
       success: true,
-      output: instead ? tr.dayImageSentInstead(date, input.date) : tr.dayImageSent(date),
+      output: instead
+        ? tr.dayImageSentInstead(formatDayLabel(date, lang), formatDayLabel(input.date, lang))
+        : tr.dayImageSent(formatDayLabel(date, lang)),
       agentHint:
         'The day image has already been delivered to the chat. Do NOT call render_day_image again for this date in this turn.',
     };
@@ -309,6 +311,13 @@ export async function handleRenderMonthImage(
   const parts = input.month.split('-');
   const year = Number.parseInt(parts[0]!, 10);
   const month = Number.parseInt(parts[1]!, 10) - 1; // 0-based
+  const lang = (ctx.user.language ?? 'en') as 'ru' | 'en';
+  const tr = t(lang).aiTools.meta;
+  // Date.UTC rolls a month outside 1–12 into another year instead of failing, and the reply
+  // names the month by its label, so reject it here.
+  if (!Number.isInteger(year) || !Number.isInteger(month) || month < 0 || month > 11) {
+    return { success: false, error: tr.monthImageFailed(input.month) };
+  }
 
   const startUtc = new Date(Date.UTC(year, month, 1)).toISOString();
   const endUtc = new Date(Date.UTC(year, month + 1, 0, 23, 59, 59, 999)).toISOString();
@@ -318,9 +327,7 @@ export async function handleRenderMonthImage(
       ? ctx.eventService.getEventsInRangeForGroup(ctx.groupChatId!, startUtc, endUtc)
       : ctx.eventService.getEventsInRange(userId, startUtc, endUtc);
 
-  const lang = (ctx.user.language ?? 'en') as 'ru' | 'en';
   const sender = ctx.sender;
-  const tr = t(lang).aiTools.meta;
 
   try {
     const buffer = await renderMonthImage(
@@ -347,7 +354,7 @@ export async function handleRenderMonthImage(
     schedulePinFireAndForget(ctx, sent.message_id);
     return {
       success: true,
-      output: tr.monthImageSent(input.month),
+      output: tr.monthImageSent(formatMonthLabel(year, month, lang)),
       agentHint:
         'The monthly image has already been delivered to the chat. Do NOT call render_month_image again with identical arguments in this turn.',
     };

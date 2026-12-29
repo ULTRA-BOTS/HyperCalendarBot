@@ -33,11 +33,24 @@ describe('handleRenderMonthImage', () => {
     expect(result.output).toBeTruthy();
   });
 
-  test('output contains month and past-tense marker', async () => {
-    const ctx = makeCtx();
-    const result = await handleRenderMonthImage(ctx, { month: '2026-04' });
-    expect(result.output).toContain('2026-04');
-    expect(result.output).toContain('отправлена');
+  test('the reply names the month as the month picture header does (#610)', async () => {
+    const result = await handleRenderMonthImage(makeCtx(), { month: '2026-04' });
+    expect(result.output).toBe('Апрель 2026 — картинка календаря в чате.');
+    const english = makeCtx({ user: { ...makeCtx().user, language: 'en' } });
+    const inEnglish = await handleRenderMonthImage(english, { month: '2026-04-15' });
+    expect(inEnglish.output).toBe('April 2026 — the calendar picture is in the chat.');
+  });
+
+  test('a month outside 1–12 or a malformed month fails without rendering', async () => {
+    for (const month of ['2026-13', '2026-00', 'April']) {
+      const ctx = makeCtx();
+      const result = await handleRenderMonthImage(ctx, { month });
+      expect(result).toEqual({
+        success: false,
+        error: `Не удалось отрендерить или отправить месячную картинку за ${month}.`,
+      });
+      expect(ctx.renderService!.renderDirect).not.toHaveBeenCalled();
+    }
   });
 
   test('sendPhoto is awaited before handler returns', async () => {

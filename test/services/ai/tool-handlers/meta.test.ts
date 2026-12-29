@@ -629,7 +629,7 @@ describe('meta tool handlers', () => {
       });
       const result = await handleRenderDayImage(ctx, { date: '2026-03-15' });
       expect(result.success).toBe(true);
-      expect(result.output).toContain('2026-03-15');
+      expect(result.output).toContain('March 15, 2026');
     });
 
     test('fetches group events when scope=group', async () => {
@@ -658,7 +658,7 @@ describe('meta tool handlers', () => {
       };
       const result = await handleRenderDayImage(gCtx, { date: '2026-03-15', scope: 'group' });
       expect(result.success).toBe(true);
-      expect(result.output).toContain('2026-03-15');
+      expect(result.output).toContain('March 15, 2026');
     });
 
     test('scope defaults to group when isGroup=true', async () => {

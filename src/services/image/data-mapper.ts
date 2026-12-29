@@ -40,7 +40,8 @@ function toMinutes(isoUtc: string, timezone: string): number {
   return d.getHours() * 60 + d.getMinutes();
 }
 
-function formatDateLocale(dateIso: string, locale: string): string {
+/** The day as drawn in the day picture header, e.g. "28 сентября 2026" / "September 28, 2026". */
+export function formatDayLabel(dateIso: string, locale: string): string {
   const labels = getLabels(locale);
   const d = new Date(`${dateIso}T12:00:00Z`);
   const month = labels.monthNames[d.getUTCMonth()];
@@ -95,7 +96,7 @@ export function mapDailyAgendaData(params: {
   return {
     date: dateIso,
     dayOfWeek: getDayOfWeek(dateIso, locale),
-    dateFormatted: formatDateLocale(dateIso, locale),
+    dateFormatted: formatDayLabel(dateIso, locale),
     relativeDay: params.currentTimeMinutes !== undefined ? getLabels(locale).today : undefined,
     eventCount: occurrences.length,
     currentTimeMinutes: params.currentTimeMinutes,
@@ -126,6 +127,11 @@ export function formatWeekLabel(weekStartIso: string, locale: string): string {
     return locale === 'ru' ? `${sd} ${sm} ${y} – ${ed} ${em} ${ey}` : `${sm} ${sd}, ${y} – ${em} ${ed}, ${ey}`;
   }
   return locale === 'ru' ? `${sd} ${sm} – ${ed} ${em} ${y}` : `${sm} ${sd} – ${em} ${ed}, ${y}`;
+}
+
+/** The month as drawn in the month picture header, e.g. "Сентябрь 2026" / "September 2026". */
+export function formatMonthLabel(year: number, month: number, locale: string): string {
+  return `${getLabels(locale).monthNamesNom[month]} ${year}`;
 }
 
 export function mapWeeklyOverviewData(params: {
@@ -201,7 +207,7 @@ export function mapEventCardData(params: {
 
   const d = new TZDate(new Date(occurrence.occurrence_start), timezone);
   const dateIso = d.toISOString().slice(0, 10);
-  const dateStr = formatDateLocale(dateIso, locale);
+  const dateStr = formatDayLabel(dateIso, locale);
   const dayOfWeek = getDayOfWeek(dateIso, locale);
 
   return {
@@ -231,7 +237,7 @@ export function mapMonthlyCalendarData(params: {
   const { year, month, locale, theme } = params;
   const labels = getLabels(locale);
 
-  const monthLabel = `${labels.monthNamesNom[month]} ${year}`;
+  const monthLabel = formatMonthLabel(year, month, locale);
 
   // First day of month (Monday-based: 0=Mon..6=Sun)
   const firstDate = new Date(Date.UTC(year, month, 1));
