@@ -1,5 +1,5 @@
 // src/database/repositories/event.repository.ts
-import type { Database, SQLQueryBindings } from 'bun:sqlite';
+import type { Database, SQLQueryBindings, Statement } from 'bun:sqlite';
 import { assertValidEventTimestamps } from '../../utils/event-timestamps.ts';
 import type { CalendarEvent, CreateEventData, UpdateEventData } from '../types.ts';
 
@@ -41,6 +41,41 @@ function overlapCandidateSql(alias: string): string {
   return `julianday(${col}start_at) < julianday(?) + (CASE WHEN ${col}all_day = 1 THEN 1.0 ELSE 0.0 END)
     AND MAX(COALESCE(julianday(${col}end_at), 0), julianday(${col}start_at, '+30 minutes'))
       > julianday(?) - (CASE WHEN ${col}all_day = 1 THEN 1.0 ELSE 0.0 END)`;
+}
+
+// SQL fragment: an event belongs to a Google calendar. The bot pushes what it creates to the
+// `primary` alias and stores no calendar id for it (NULL, or `primary`), so the user's primary
+// calendar also owns those rows.
+// Expects 2 bind params (googleCalendarId, 1 for the user's primary calendar else 0).
+const GOOGLE_CALENDAR_OWNS_SQL = `(google_calendar_id = ?
+  OR (? = 1 AND (google_calendar_id IS NULL OR google_calendar_id = 'primary')))`;
+
+/**
+ * Title substring search over rows the caller's SQL already restricted to what the user may see.
+ * SQLite LIKE folds case only for ASCII, so "встреча" never found "Встреча"; the match runs here
+ * with Unicode case folding while the rows stream, and reading stops at `limit` matches.
+ * The statement is finalized afterwards: bun:sqlite leaves a statement abandoned mid-iteration
+ * running, which blocks VACUUM (backups) and WAL checkpoints on the shared connection.
+ */
+function takeTitleMatches<Params extends SQLQueryBindings[]>(
+  statement: Statement<CalendarEvent, Params>,
+  params: Params,
+  query: string,
+  limit = Number.POSITIVE_INFINITY,
+): CalendarEvent[] {
+  const matches: CalendarEvent[] = [];
+  const needle = query.normalize('NFKC').toLowerCase();
+  try {
+    if (limit <= 0) return matches;
+    for (const row of statement.iterate(...params)) {
+      if (!row.title.normalize('NFKC').toLowerCase().includes(needle)) continue;
+      matches.push(row);
+      if (matches.length >= limit) break;
+    }
+    return matches;
+  } finally {
+    statement.finalize();
+  }
 }
 
 export const EVENT_UPDATE_FIELDS = [
@@ -538,15 +573,10 @@ export class EventRepository {
     return row != null;
   }
 
-  private escapeLike(query: string): string {
-    return query.replace(/[%_\\]/g, '\\$&');
-  }
-
   search(userId: number, query: string, limit = 20): CalendarEvent[] {
-    return this.db
-      .prepare(`
+    const statement = this.db.prepare<CalendarEvent, [number, number, number]>(`
       SELECT * FROM events
-      WHERE title LIKE ? ESCAPE '\\' AND is_cancelled = 0 AND is_deleted = 0
+      WHERE is_cancelled = 0 AND is_deleted = 0
         AND ((user_id = ? AND (owner_type IS NULL OR owner_type = 'user'))
           OR ${groupVisibleSql('')}
           OR id IN (
@@ -554,9 +584,8 @@ export class EventRepository {
             WHERE user_id = ? AND status = 'accepted'
           ))
       ORDER BY julianday(start_at), id
-      LIMIT ?
-    `)
-      .all(`%${this.escapeLike(query)}%`, userId, userId, userId, limit) as CalendarEvent[];
+    `);
+    return takeTitleMatches(statement, [userId, userId, userId], query, limit);
   }
 
   getUpcoming(userId: number, limit = 10, now?: Date): CalendarEvent[] {
@@ -645,12 +674,51 @@ export class EventRepository {
       .run(newRule, eventId);
   }
 
-  findByGoogleEventId(userId: number, googleCalendarId: string, googleEventId: string): CalendarEvent | null {
+  /**
+   * The user's event linked to a Google event of this calendar. `primaryCalendar` is true when the
+   * calendar being read is the user's primary one: it then also owns the rows the bot pushed to the
+   * `primary` alias (see GOOGLE_CALENDAR_OWNS_SQL).
+   */
+  findByGoogleEventId(
+    userId: number,
+    googleCalendarId: string,
+    googleEventId: string,
+    opts: { primaryCalendar: boolean } = { primaryCalendar: false },
+  ): CalendarEvent | null {
     return this.db
       .prepare(
-        'SELECT * FROM events WHERE user_id = ? AND google_calendar_id = ? AND google_event_id = ? AND is_deleted = 0',
+        `SELECT * FROM events
+         WHERE user_id = ? AND google_event_id = ? AND is_deleted = 0 AND ${GOOGLE_CALENDAR_OWNS_SQL}
+         ORDER BY google_calendar_id = ? DESC, id
+         LIMIT 1`,
       )
-      .get(userId, googleCalendarId, googleEventId) as CalendarEvent | null;
+      .get(
+        userId,
+        googleEventId,
+        googleCalendarId,
+        opts.primaryCalendar ? 1 : 0,
+        googleCalendarId,
+      ) as CalendarEvent | null;
+  }
+
+  /** Every live event of the user linked to a Google event of this calendar (same ownership rule as findByGoogleEventId). */
+  findLinkedToGoogleCalendar(
+    userId: number,
+    googleCalendarId: string,
+    opts: { primaryCalendar: boolean },
+  ): CalendarEvent[] {
+    return this.db
+      .prepare(
+        `SELECT * FROM events
+         WHERE user_id = ? AND google_event_id IS NOT NULL AND is_deleted = 0 AND parent_event_id IS NULL
+           AND ${GOOGLE_CALENDAR_OWNS_SQL}`,
+      )
+      .all(userId, googleCalendarId, opts.primaryCalendar ? 1 : 0) as CalendarEvent[];
+  }
+
+  /** Marks a recurrence exception as a cancelled occurrence. */
+  cancelException(exceptionId: number): void {
+    this.db.prepare("UPDATE events SET is_cancelled = 1, updated_at = datetime('now') WHERE id = ?").run(exceptionId);
   }
 
   updateSyncFields(
@@ -834,14 +902,12 @@ export class EventRepository {
   }
 
   searchForGroup(groupId: number, query: string, limit = 20): CalendarEvent[] {
-    return this.db
-      .prepare(`
+    const statement = this.db.prepare<CalendarEvent, [number]>(`
       SELECT * FROM events
-      WHERE owner_type = 'group' AND group_id = ? AND title LIKE ? ESCAPE '\\' AND is_cancelled = 0 AND is_deleted = 0
+      WHERE owner_type = 'group' AND group_id = ? AND is_cancelled = 0 AND is_deleted = 0
       ORDER BY julianday(start_at), id
-      LIMIT ?
-    `)
-      .all(groupId, `%${this.escapeLike(query)}%`, limit) as CalendarEvent[];
+    `);
+    return takeTitleMatches(statement, [groupId], query, limit);
   }
 
   getUpcomingForGroup(groupId: number, limit = 10, now?: Date): CalendarEvent[] {
@@ -925,10 +991,6 @@ export class EventRepository {
     ];
     const params: (string | number | null)[] = [userId, userId, userId];
 
-    if (query) {
-      conditions.push('e.title LIKE ?');
-      params.push(`%${this.escapeLike(query)}%`);
-    }
     if (eventType) {
       if (eventType === 'regular') {
         conditions.push('e.event_type IS NULL');
@@ -938,13 +1000,12 @@ export class EventRepository {
       }
     }
 
-    return this.db
-      .prepare(
-        `SELECT e.*, m.birth_year, m.celebrant_id FROM events e
+    const statement = this.db.prepare<CalendarEvent, SQLQueryBindings[]>(
+      `SELECT e.*, m.birth_year, m.celebrant_id FROM events e
          LEFT JOIN birth_event_metadata m ON m.event_id = e.id
          WHERE ${conditions.join(' AND ')} ORDER BY julianday(e.start_at), e.id`,
-      )
-      .all(...params) as CalendarEvent[];
+    );
+    return query ? takeTitleMatches(statement, params, query) : statement.all(...params);
   }
 
   getAllRecurringTemplates(): CalendarEvent[] {

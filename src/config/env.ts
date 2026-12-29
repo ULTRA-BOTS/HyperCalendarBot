@@ -9,7 +9,9 @@ import {
   ROLE_CHAIN_VARIABLES,
   type RoleChains,
 } from '../services/ai/role-routing.ts';
+import { TOOL_SCHEMA_MODES, type ToolSchemaMode } from '../services/ai/tool-schema-mode.ts';
 import { logger, logOnce } from '../utils/logger.ts';
+import { GOOGLE_OAUTH_CALLBACK_PATH, publicUrl } from './public-url.ts';
 
 /** Owner-chosen order for main requests: z.ai, then Claude, then Hugging Face.
  * Explicit operator order (AI_SMART_CHAIN) wins; token-fit guards, circuits and fallback stay intact.
@@ -106,14 +108,14 @@ export interface EnvConfig {
   OPENROUTER_MODEL?: string;
   OPENROUTER_FAST_MODEL?: string;
 
+  /** `hybrid` (default), `lazy` or `full`: how many tool schemas a text request carries. Set `full` for an instant rollback. */
+  AI_TOOL_SCHEMA_MODE?: ToolSchemaMode;
   /**
    * The order providers are tried in, first to last, for the chain that answers
    * users (SMART) and the one behind summarizing and validation (FAST). A
    * provider whose model or key is missing is skipped, so a name here is a
    * preference, not a requirement.
    */
-  AI_TOOL_SCHEMA_MODE?: 'full' | 'lazy';
-  AI_TOOL_SCHEMA_USER_IDS?: number[];
   AI_SMART_CHAIN: ChainOrder;
   AI_FAST_CHAIN: ChainOrder;
   /** `legacy` (default): the smart/fast chains above. `roles`: planner/executor/repair chains, see role-routing.ts. */
@@ -157,11 +159,9 @@ function requireEnv(name: string): string {
 
 export function loadConfig(): EnvConfig {
   const BOT_TOKEN = requireEnv('BOT_TOKEN');
-  const toolSchemaMode = process.env.AI_TOOL_SCHEMA_MODE ?? 'full';
-  if (toolSchemaMode !== 'full' && toolSchemaMode !== 'lazy')
-    throw new Error('AI_TOOL_SCHEMA_MODE must be full or lazy');
-
-  const toolSchemaUserIds = parseUserIdList('AI_TOOL_SCHEMA_USER_IDS');
+  const requestedToolSchemaMode = process.env.AI_TOOL_SCHEMA_MODE ?? 'hybrid';
+  const toolSchemaMode = TOOL_SCHEMA_MODES.find((mode) => mode === requestedToolSchemaMode);
+  if (!toolSchemaMode) throw new Error(`AI_TOOL_SCHEMA_MODE must be one of ${TOOL_SCHEMA_MODES.join(', ')}`);
 
   const routingMode = process.env.AI_ROUTING ?? 'legacy';
   const aiRouting = AI_ROUTING_MODES.find((mode) => mode === routingMode);
@@ -181,6 +181,13 @@ export function loadConfig(): EnvConfig {
   const REDIS_URL = requireEnv('REDIS_URL');
   const ENCRYPTION_KEY = process.env.ENCRYPTION_KEY || undefined;
   const PUBLIC_DOMAIN = process.env.PUBLIC_DOMAIN || undefined;
+  if (
+    PUBLIC_DOMAIN &&
+    !/^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*(:\d+)?$/i.test(PUBLIC_DOMAIN)
+  ) {
+    // A scheme or path would register https://https://… with Telegram and Google.
+    throw new Error('PUBLIC_DOMAIN must be a bare host such as hypercal.mextner.com, without scheme or path');
+  }
 
   if (GOOGLE_CLIENT_ID) {
     if (!ENCRYPTION_KEY) {
@@ -192,7 +199,8 @@ export function loadConfig(): EnvConfig {
   }
 
   const GOOGLE_REDIRECT_URI =
-    process.env.GOOGLE_REDIRECT_URI || (PUBLIC_DOMAIN ? `https://${PUBLIC_DOMAIN}/oauth/google/callback` : undefined);
+    process.env.GOOGLE_REDIRECT_URI ||
+    (PUBLIC_DOMAIN ? publicUrl(PUBLIC_DOMAIN, GOOGLE_OAUTH_CALLBACK_PATH) : undefined);
 
   const BOT_ADMIN_ID = process.env.BOT_ADMIN_ID
     ? (() => {
@@ -263,7 +271,6 @@ export function loadConfig(): EnvConfig {
     OPENROUTER_MODEL: process.env.OPENROUTER_MODEL || undefined,
     OPENROUTER_FAST_MODEL: process.env.OPENROUTER_FAST_MODEL || undefined,
     AI_TOOL_SCHEMA_MODE: toolSchemaMode,
-    AI_TOOL_SCHEMA_USER_IDS: toolSchemaUserIds,
     AI_SMART_CHAIN: parseChain('AI_SMART_CHAIN', DEFAULT_SMART_CHAIN),
     AI_FAST_CHAIN: parseChain('AI_FAST_CHAIN', DEFAULT_FAST_CHAIN),
     AI_ROUTING: aiRouting,

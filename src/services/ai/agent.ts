@@ -39,10 +39,16 @@ import {
   providerFailureMetrics,
   type StreamCallbacks,
 } from './streaming.ts';
-import { buildSystemPrompt, buildUserProfileEvidence } from './system-prompt.ts';
+import {
+  assembleSystemPrompt,
+  buildSystemPromptParts,
+  buildUserProfileEvidence,
+  type SystemPromptParts,
+} from './system-prompt.ts';
 import { TelegramStreamWriter } from './telegram-stream.ts';
 import { executeTool, SILENT_TOOLS, SKIP_PERSIST_TOOLS, WRITE_TOOLS } from './tool-executor.ts';
 import { createToolExposure, DISCOVERY_TOOL, runRoundRevealingRejectedTools } from './tool-exposure.ts';
+import type { ToolSchemaMode } from './tool-schema-mode.ts';
 import { toolSchemas } from './tool-schemas.ts';
 import { getToolDefinitions } from './tools.ts';
 import type { AgentConfig, AgentContext, TelegramSender, ToolResult } from './types.ts';
@@ -667,8 +673,7 @@ export interface AgentRunResult {
 }
 
 export class CalendarBotAgent {
-  private toolSchemaMode: 'full' | 'lazy';
-  private toolSchemaUserIds?: ReadonlySet<number>;
+  private toolSchemaMode: ToolSchemaMode;
   private sender: TelegramSender;
   private debugLogger?: AiDebugLogger;
   private streamImpl: typeof aiStreamRound;
@@ -686,7 +691,6 @@ export class CalendarBotAgent {
     opts?: { streamImpl?: typeof aiStreamRound; requestTimeoutMs?: number; retryStoreTimeoutMs?: number },
   ) {
     this.toolSchemaMode = config.toolSchemaMode ?? 'full';
-    this.toolSchemaUserIds = config.toolSchemaUserIds ? new Set(config.toolSchemaUserIds) : undefined;
     this.sender = sender;
     this.debugLogger = config.debugLogger;
     this.streamImpl = opts?.streamImpl ?? aiStreamRound;
@@ -706,11 +710,11 @@ export class CalendarBotAgent {
     history: ChatHistoryMessage[],
     measuredStream?: typeof aiStreamRound,
     signal?: AbortSignal,
-  ): Promise<{ systemPrompt: string; messages: MessageParam[] }> {
+  ): Promise<{ systemParts: SystemPromptParts; messages: MessageParam[] }> {
     // IMPORTANT: history must already contain the current user message.
     // The chat-logging middleware (bot/middleware/chat-logging.ts) saves it via ConversationLogger
     // before the pipeline runs, so by the time agent.run() is called, it is present.
-    const systemPrompt = buildSystemPrompt(ctx);
+    const systemParts = buildSystemPromptParts(ctx);
 
     const relevantHistory =
       ctx.isGroup && ctx.groupChatId ? ctx.chatHistory.getRecentByChat(ctx.groupChatId, 50) : history;
@@ -767,7 +771,7 @@ export class CalendarBotAgent {
       }
     }
 
-    return { systemPrompt, messages: sanitizeMessages(ordered) };
+    return { systemParts, messages: sanitizeMessages(ordered) };
   }
 
   /**
@@ -1018,11 +1022,10 @@ export class CalendarBotAgent {
     const validatorStream = measuredStream('validator');
     const retryStream = measuredStream('retry');
 
+    const schemaMode = this.toolSchemaMode;
     const exposure =
-      this.toolSchemaMode === 'lazy' &&
-      ctx.inputMode !== 'live_call' &&
-      (!this.toolSchemaUserIds || this.toolSchemaUserIds.has(ctx.user.telegram_id))
-        ? createToolExposure(toolDefinitionsFor(ctx))
+      schemaMode !== 'full' && ctx.inputMode !== 'live_call'
+        ? createToolExposure(toolDefinitionsFor(ctx), schemaMode)
         : undefined;
 
     const effectiveSender: TelegramSender = ctx.supplementMode
@@ -1100,7 +1103,7 @@ export class CalendarBotAgent {
       const turnHistory =
         ctx.isGroup && ctx.groupChatId ? ctx.chatHistory.getRecentByChat(ctx.groupChatId, 30) : history;
       ctx.dayReferences = resolveTurnDayReferences(ctx.messageText, turnHistory, new Date(), ctx.user.timezone);
-      const { systemPrompt, messages: rawHistoryMessages } = await waitForAbort(
+      const { systemParts, messages: rawHistoryMessages } = await waitForAbort(
         () => this.buildMessages(ctx, history, summaryStream, requestSignal),
         requestSignal,
       );
@@ -1111,7 +1114,7 @@ export class CalendarBotAgent {
             requestSignal,
           )
         : rawHistoryMessages;
-      const activePrompt = exposure ? `${systemPrompt}\n\n${exposure.prompt}` : systemPrompt;
+      const activePrompt = assembleSystemPrompt(systemParts, exposure?.prompt);
       dbg?.logSystemPrompt(activePrompt);
       dbg?.logHistory(historyMessages);
       currentMessages = [{ role: 'system', content: activePrompt }, ...historyMessages];

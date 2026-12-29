@@ -11,6 +11,7 @@ import { createBot, type GoogleBotDeps } from './bot/index.ts';
 import type { Lang } from './config/constants.ts';
 import { t } from './config/constants.ts';
 import { loadConfig } from './config/env.ts';
+import { publicUrl, TELEGRAM_WEBHOOK_PATH } from './config/public-url.ts';
 import { createDatabase } from './database/index.ts';
 import { AgendaRepository } from './database/repositories/agenda.repository.ts';
 import type { CalendarEvent } from './database/types.ts';
@@ -193,7 +194,9 @@ if (config.GOOGLE_CLIENT_ID && config.REDIS_URL) {
   const { createPushScheduler, createParticipantPushScheduler, createEventCopiesPushScheduler } = await import(
     './services/google/push-scheduler.ts'
   );
-  const { executeSyncCronTick, setupSyncCron } = await import('./services/google/sync-cron.ts');
+  const { enqueueStartupReconcile, executeSyncCronTick, setupSyncCron } = await import(
+    './services/google/sync-cron.ts'
+  );
   const { renewExpiringChannels, setupWatchRenewalCron } = await import('./services/google/watch-renewal-cron.ts');
   const { executeCleanup, setupCleanupCron } = await import('./services/google/cleanup-cron.ts');
   const redis = new Bun.RedisClient(config.REDIS_URL);
@@ -371,6 +374,7 @@ if (config.GOOGLE_CLIENT_ID && config.REDIS_URL) {
   };
 
   await setupSyncCron(queue);
+  await enqueueStartupReconcile(queue, db.googleSync);
   await setupWatchRenewalCron(queue);
   await setupCleanupCron(queue);
 
@@ -973,7 +977,6 @@ const { bot, agentContextBuilder, agent, intentMatcher, intentExecutor, schedule
       debugLogger: aiDebugLogger,
       summarizer: historySummarizer,
       toolSchemaMode: config.AI_TOOL_SCHEMA_MODE,
-      toolSchemaUserIds: config.AI_TOOL_SCHEMA_USER_IDS,
     },
     {
       googleDeps,
@@ -1319,7 +1322,7 @@ process.on('SIGTERM', async () => {
 if (config.PUBLIC_DOMAIN) {
   const { webhookHandler } = await import('gramio');
   const webhookSecret = crypto.randomUUID();
-  const webhookUrl = `https://${config.PUBLIC_DOMAIN}/webhook/telegram`;
+  const webhookUrl = publicUrl(config.PUBLIC_DOMAIN, TELEGRAM_WEBHOOK_PATH);
 
   webServerDeps.telegramWebhookHandler = webhookHandler(bot, 'Bun.serve', {
     secretToken: webhookSecret,

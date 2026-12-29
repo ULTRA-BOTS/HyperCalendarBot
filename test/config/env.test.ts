@@ -34,24 +34,17 @@ describe('loadConfig', () => {
     setAiVars();
   });
 
-  test('tool schemas remain full unless lazy rollout is explicitly selected', () => {
+  test('AI_TOOL_SCHEMA_MODE defaults to hybrid, accepts full and lazy as the rollback switch, rejects misspellings', () => {
     delete process.env.AI_TOOL_SCHEMA_MODE;
+    expect(loadConfig().AI_TOOL_SCHEMA_MODE).toBe('hybrid');
+    process.env.AI_TOOL_SCHEMA_MODE = 'full';
     expect(loadConfig().AI_TOOL_SCHEMA_MODE).toBe('full');
     process.env.AI_TOOL_SCHEMA_MODE = 'lazy';
     expect(loadConfig().AI_TOOL_SCHEMA_MODE).toBe('lazy');
+    process.env.AI_TOOL_SCHEMA_MODE = 'hybrid';
+    expect(loadConfig().AI_TOOL_SCHEMA_MODE).toBe('hybrid');
     process.env.AI_TOOL_SCHEMA_MODE = 'lzy';
     expect(() => loadConfig()).toThrow('AI_TOOL_SCHEMA_MODE');
-  });
-
-  test('lazy tool canary IDs are explicit bounded safe user IDs', () => {
-    process.env.AI_TOOL_SCHEMA_USER_IDS = '456,789,456';
-    expect(loadConfig().AI_TOOL_SCHEMA_USER_IDS).toEqual([456, 789]);
-    for (const invalid of ['', '1e3', '-1', '0', '1,,2', '9007199254740992', Array(101).fill('1').join(',')]) {
-      process.env.AI_TOOL_SCHEMA_USER_IDS = invalid;
-      expect(() => loadConfig()).toThrow('AI_TOOL_SCHEMA_USER_IDS');
-    }
-    delete process.env.AI_TOOL_SCHEMA_USER_IDS;
-    expect(loadConfig().AI_TOOL_SCHEMA_USER_IDS).toBeUndefined();
   });
 
   test('leftover Groq chat settings in the environment never break loading', () => {
@@ -359,6 +352,49 @@ describe('loadConfig', () => {
     delete process.env.GOOGLE_REDIRECT_URI;
     const config = loadConfig();
     expect(config.GOOGLE_REDIRECT_URI).toBe('https://example.com/oauth/google/callback');
+  });
+
+  test('PUBLIC_DOMAIN hypercal.mextner.com derives the OAuth redirect on that host', () => {
+    setAgentVars();
+    process.env.REDIS_URL = 'redis://localhost:6379';
+    process.env.GOOGLE_CLIENT_ID = 'cid';
+    process.env.GOOGLE_CLIENT_SECRET = 'csec';
+    process.env.ENCRYPTION_KEY = 'a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2';
+    process.env.PUBLIC_DOMAIN = 'hypercal.mextner.com';
+    delete process.env.GOOGLE_REDIRECT_URI;
+    const config = loadConfig();
+    expect(config.PUBLIC_DOMAIN).toBe('hypercal.mextner.com');
+    expect(config.GOOGLE_REDIRECT_URI).toBe('https://hypercal.mextner.com/oauth/google/callback');
+  });
+
+  test('an explicit GOOGLE_REDIRECT_URI wins over the one derived from PUBLIC_DOMAIN', () => {
+    setAgentVars();
+    process.env.REDIS_URL = 'redis://localhost:6379';
+    process.env.GOOGLE_CLIENT_ID = 'cid';
+    process.env.GOOGLE_CLIENT_SECRET = 'csec';
+    process.env.ENCRYPTION_KEY = 'a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2';
+    process.env.PUBLIC_DOMAIN = 'hypercal.mextner.com';
+    process.env.GOOGLE_REDIRECT_URI = 'https://oauth.example.com/oauth/google/callback';
+    const config = loadConfig();
+    expect(config.GOOGLE_REDIRECT_URI).toBe('https://oauth.example.com/oauth/google/callback');
+  });
+
+  test('PUBLIC_DOMAIN with a scheme or path is refused, not registered as https://https://…', () => {
+    setAgentVars();
+    process.env.REDIS_URL = 'redis://localhost:6379';
+    const bad = [
+      'https://hypercal.mextner.com',
+      'hypercal.mextner.com/',
+      'hypercal.mextner.com/path',
+      'a b',
+      'foo..bar',
+      '-foo.example.com',
+      'foo-.example.com',
+    ];
+    for (const value of bad) {
+      process.env.PUBLIC_DOMAIN = value;
+      expect(() => loadConfig()).toThrow('PUBLIC_DOMAIN must be a bare host');
+    }
   });
 
   test('BOT_ADMIN_ID is undefined when not set', () => {
