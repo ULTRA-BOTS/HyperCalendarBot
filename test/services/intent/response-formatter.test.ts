@@ -1,5 +1,39 @@
+import { Database } from 'bun:sqlite';
 import { describe, expect, setSystemTime, test } from 'bun:test';
+import { migrations } from '../../../src/database/migrations.ts';
+import { NotificationPreferencesRepository } from '../../../src/database/repositories/notification-preferences.repository.ts';
+import { UserRepository } from '../../../src/database/repositories/user.repository.ts';
+import { runMigrations } from '../../../src/database/schema.ts';
+import { handleManageSettings } from '../../../src/services/ai/tool-handlers/settings.ts';
+import type { AgentContext } from '../../../src/services/ai/types.ts';
 import { formatResponse } from '../../../src/services/intent/response-formatter.ts';
+
+/** The fields manage_settings reads, backed by a real database. */
+function settingsContext(fields: Partial<AgentContext>): AgentContext {
+  return fields as unknown as AgentContext;
+}
+
+function realSettingsOutput(category?: 'general' | 'notifications'): string {
+  const db = new Database(':memory:');
+  runMigrations(db, migrations);
+  const userRepo = new UserRepository(db);
+  const user = userRepo.create({ telegram_id: 7001, timezone: 'Europe/Kyiv', language: 'en', username: 'tester' });
+  const prefs = new NotificationPreferencesRepository(db);
+  const ctx = settingsContext({
+    user,
+    userRepo,
+    notifications: {
+      notificationPrefs: {
+        getPrefs: (userId) => prefs.get(userId)!,
+        update: (userId, patch) => prefs.update(userId, patch),
+        ensureDefaults: (userId) => prefs.ensureDefaults(userId),
+      },
+    },
+  });
+  const result = handleManageSettings(ctx, category ? { action: 'get', category } : { action: 'get' });
+  expect(result.success).toBe(true);
+  return result.output!;
+}
 
 describe('formatResponse', () => {
   test('text format returns as-is', () => {
@@ -92,6 +126,32 @@ describe('formatResponse', () => {
     expect(result).toContain('New Year');
   });
 
+  describe('a structured format whose tool answered in text, with no event data', () => {
+    // The text get_events and search_events write for the AI agent.
+    const agentRecords =
+      'id: 239, title: Standup, start: 2026-03-17T10:00:00.000Z, end: 2026-03-17T10:30:00.000Z, created_by: @alex\n' +
+      'id: 240, title: Review, start: 2026-03-17T15:00:00.000Z';
+
+    for (const format of ['events_list', 'search_results']) {
+      test(`${format}: AI-facing event records are not shown`, () => {
+        for (const events of [undefined, []]) {
+          const result = formatResponse(format, agentRecords, 'UTC', 'ru', events);
+          expect(result).toBe('Не получилось показать результат здесь. Спроси ещё раз другими словами.');
+          expect(result).not.toContain('id: 239');
+          expect(result).not.toContain('created_by');
+        }
+        expect(formatResponse(format, agentRecords, 'UTC', 'en')).toBe(
+          "I couldn't show that result here. Ask me again in other words.",
+        );
+      });
+
+      test(`${format}: a notice written for the user is shown as is`, () => {
+        const notice = 'В личном календаре на вторник, 17.03, ничего нет.';
+        expect(formatResponse(format, notice, 'UTC', 'ru', [])).toBe(notice);
+      });
+    }
+  });
+
   test('events_list with invalid JSON falls back to text', () => {
     const result = formatResponse('events_list', 'not valid json', 'UTC', 'en');
     expect(result).toBe('not valid json');
@@ -124,8 +184,27 @@ describe('formatResponse', () => {
     expect(result).toBe('bad json');
   });
 
-  test('settings with null value returns empty string', () => {
-    expect(formatResponse('settings', 'null', 'UTC', 'en')).toBe('');
+  test('settings it cannot read fall back to the tool text, never an empty message', () => {
+    expect(formatResponse('settings', 'null', 'UTC', 'en')).toBe('null');
+    expect(formatResponse('settings', 'Settings are unavailable', 'UTC', 'en')).toBe('Settings are unavailable');
+  });
+
+  test('settings render every category of the real manage_settings answer', () => {
+    const result = formatResponse('settings', realSettingsOutput(), 'UTC', 'en', undefined);
+
+    expect(result.split('\n')).toContain('general:');
+    expect(result.split('\n')).toContain('  timezone: Europe/Kyiv');
+    expect(result.split('\n')).toContain('notifications:');
+    expect(result.split('\n')).toContain('  morning_agenda_enabled: 1');
+    expect(result.split('\n')).toContain('voice:');
+    expect(result).not.toContain('{');
+  });
+
+  test('settings render the real answer for one category as flat lines', () => {
+    const result = formatResponse('settings', realSettingsOutput('general'), 'UTC', 'en', undefined);
+
+    expect(result.split('\n')).toContain('timezone: Europe/Kyiv');
+    expect(result.split('\n')).toContain('username: tester');
   });
 
   test('settings formats key-value pairs', () => {
