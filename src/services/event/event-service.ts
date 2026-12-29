@@ -15,6 +15,7 @@ import {
   computeFreeSpans,
   isWithinMembership,
   movedExceptionOccurrences,
+  overlapsWindow,
   recurrenceExpansionRange,
 } from './free-slots.ts';
 import { expandRecurrence } from './recurrence.ts';
@@ -27,6 +28,19 @@ export interface FreeSlot {
 
 function asOneOffOccurrence(event: CalendarEvent): EventOccurrence {
   return { event, occurrence_start: event.start_at, occurrence_end: event.end_at, is_exception: false };
+}
+
+/** Overlap candidates narrowed to what a listing of [startUtc, endUtc] shows, sorted by start. */
+function overlappingInOrder(
+  candidates: EventOccurrence[],
+  startUtc: string,
+  endUtc: string,
+  timezone: string,
+): EventOccurrence[] {
+  const window = { startMs: Date.parse(startUtc), endMs: Date.parse(endUtc) };
+  return candidates
+    .filter((occurrence) => overlapsWindow(occurrence, window, timezone))
+    .sort((a, b) => a.occurrence_start.localeCompare(b.occurrence_start));
 }
 
 export interface EventServiceDeps {
@@ -288,6 +302,25 @@ export class EventService {
     const { fromUtc, toUtc } = recurrenceExpansionRange(template, startUtc, endUtc);
     const expanded = expandRecurrence(template, exceptions, fromUtc, toUtc);
     return [...expanded, ...movedExceptionOccurrences(template, exceptions, expanded)];
+  }
+
+  /**
+   * Occurrences a listing of [startUtc, endUtc] shows: those starting inside it and those that
+   * started earlier and still run into it, such as an overnight flight or a multi-day trip.
+   * All-day dates are read as the requester's local days in `timezone`. Sorted by start.
+   */
+  getEventsOverlappingRange(userId: number, startUtc: string, endUtc: string, timezone: string): EventOccurrence[] {
+    return overlappingInOrder(this.getOverlapCandidates(userId, startUtc, endUtc), startUtc, endUtc, timezone);
+  }
+
+  /** Same as `getEventsOverlappingRange`, for a group calendar. */
+  getEventsOverlappingRangeForGroup(
+    groupId: number,
+    startUtc: string,
+    endUtc: string,
+    timezone: string,
+  ): EventOccurrence[] {
+    return overlappingInOrder(this.getOverlapCandidatesForGroup(groupId, startUtc, endUtc), startUtc, endUtc, timezone);
   }
 
   getFreeSlots(userId: number, date: Date, timezone: string): FreeSlot[] {

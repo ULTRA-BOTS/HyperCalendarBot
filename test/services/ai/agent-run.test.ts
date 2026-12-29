@@ -2014,14 +2014,14 @@ describe('CalendarBotAgent.run()', () => {
       { kind: 'text', text: 'No events.' },
     ]);
 
-    // Spy on eventService.getEventsForDay — the real backing call for get_events.
+    // Spy on eventService.getEventsOverlappingRange — the real backing call for get_events.
     // It should fire exactly once; the other two are deduped.
-    const originalGetEvents = ctx.eventService.getEventsInRange.bind(ctx.eventService);
+    const originalGetEvents = ctx.eventService.getEventsOverlappingRange.bind(ctx.eventService);
     let realCallCount = 0;
-    ctx.eventService.getEventsInRange = ((userId: number, start: string, end: string) => {
+    ctx.eventService.getEventsOverlappingRange = ((userId: number, start: string, end: string, timezone: string) => {
       realCallCount++;
-      return originalGetEvents(userId, start, end);
-    }) as typeof ctx.eventService.getEventsInRange;
+      return originalGetEvents(userId, start, end, timezone);
+    }) as typeof ctx.eventService.getEventsOverlappingRange;
 
     const agent = new CalendarBotAgent(config, sender, { streamImpl: impl });
     ctx.chatHistory.save(USER_ID, 'user', ctx.messageText);
@@ -2056,11 +2056,11 @@ describe('CalendarBotAgent.run()', () => {
     ]);
 
     let realCallCount = 0;
-    const originalGetEvents = ctx.eventService.getEventsInRange.bind(ctx.eventService);
-    ctx.eventService.getEventsInRange = ((userId: number, start: string, end: string) => {
+    const originalGetEvents = ctx.eventService.getEventsOverlappingRange.bind(ctx.eventService);
+    ctx.eventService.getEventsOverlappingRange = ((userId: number, start: string, end: string, timezone: string) => {
       realCallCount++;
-      return originalGetEvents(userId, start, end);
-    }) as typeof ctx.eventService.getEventsInRange;
+      return originalGetEvents(userId, start, end, timezone);
+    }) as typeof ctx.eventService.getEventsOverlappingRange;
 
     const agent = new CalendarBotAgent(config, sender, { streamImpl: impl });
     ctx.chatHistory.save(USER_ID, 'user', ctx.messageText);
@@ -2107,11 +2107,11 @@ describe('CalendarBotAgent.run()', () => {
     ]);
 
     let realCallCount = 0;
-    const originalGetEvents = ctx.eventService.getEventsInRange.bind(ctx.eventService);
-    ctx.eventService.getEventsInRange = ((userId: number, start: string, end: string) => {
+    const originalGetEvents = ctx.eventService.getEventsOverlappingRange.bind(ctx.eventService);
+    ctx.eventService.getEventsOverlappingRange = ((userId: number, start: string, end: string, timezone: string) => {
       realCallCount++;
-      return originalGetEvents(userId, start, end);
-    }) as typeof ctx.eventService.getEventsInRange;
+      return originalGetEvents(userId, start, end, timezone);
+    }) as typeof ctx.eventService.getEventsOverlappingRange;
 
     const agent = new CalendarBotAgent(config, sender, { streamImpl: impl });
     ctx.chatHistory.save(USER_ID, 'user', ctx.messageText);

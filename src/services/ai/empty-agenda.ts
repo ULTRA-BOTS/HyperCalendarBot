@@ -7,11 +7,11 @@
  *
  * Invariants:
  * - Only called after a successful read; a failed read must surface as an error, never as this text.
- * - The read matches events by their START: `[start, end)` for personal/delegated calendars and
- *   `[start, end]` for group calendars. An event that began earlier and still overlaps is NOT
- *   returned (#570), so every wording — day, range or window — says only that nothing STARTS there,
- *   never that the day or the person is free. An end at exactly local midnight is labelled as the
- *   previous day.
+ * - The read lists every event that occupies part of `[start, end)`: events starting inside it and
+ *   events that began earlier and still run into it (an overnight flight, a multi-day trip), with
+ *   all-day dates read as the user's local days. So this text may say that nothing is scheduled
+ *   in the named day, days or window — never that the person is free outside the named calendar.
+ *   An end at exactly local midnight is labelled as the previous day.
  * - Day arithmetic uses the user's IANA timezone, so 23h/25h DST days stay one calendar day.
  */
 import { TZDate } from '@date-fns/tz';

@@ -37,16 +37,16 @@ Bad: "Событий в этом диапазоне не найдено." ("No e
 and which calendar were checked and reads like a database message.
 
 Good, after a successful read of an empty personal calendar with the clock on 2026-09-19 in
-Europe/Belgrade: "На завтра, 20 сентября, в твоём календаре пока нет событий, которые начинаются в
-этот день." The date is computed from the actually checked interval in the user's timezone, never
-copied from this example. The wording says "no events start that day" rather than "nothing is
-planned" because the calendar read matches events by their start: an overnight or multi-day event
-that began the day before is not returned, so a stronger claim could be false (tracked in #570).
+Europe/Belgrade: "На завтра, 20 сентября, в твоём календаре пока ничего не запланировано." The date
+is computed from the actually checked interval in the user's timezone, never copied from this
+example. "Nothing is scheduled" is truthful here because the `get_events` read lists every event
+that occupies part of the day, including an overnight or multi-day event that began the day
+before, and reads all-day dates as the user's local days (#570).
 
 For a group the answer names that group's calendar; for a delegated read it names the selected
-calendar rather than the caller's own. A check of only 09:00-10:00 says that nothing starts in that
-window; it never becomes a claim about the whole day. A failed read gets an honest error, not a
-friendly invention.
+calendar rather than the caller's own. A check of only 09:00-10:00 says that nothing is scheduled
+in that window; it never becomes a claim about the whole day. A failed read gets an honest error,
+not a friendly invention.
 
 The reference implementation of the empty-calendar wording is
 `src/services/ai/empty-agenda.ts`, called from the `get_events` tool handler.

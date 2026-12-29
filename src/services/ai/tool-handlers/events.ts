@@ -413,8 +413,8 @@ export async function handleGetEvents(ctx: AgentContext, input: GetEventsInput):
   const endDate = interval.end.toISOString();
   const occurrences =
     scope === 'group'
-      ? ctx.eventService.getEventsInRangeForGroup(ctx.groupChatId!, startDate, endDate)
-      : ctx.eventService.getEventsInRange(userId, startDate, endDate);
+      ? ctx.eventService.getEventsOverlappingRangeForGroup(ctx.groupChatId!, startDate, endDate, tz)
+      : ctx.eventService.getEventsOverlappingRange(userId, startDate, endDate, tz);
 
   const data = occurrences.map((occ) => occurrenceToSummary(occ, tz));
 

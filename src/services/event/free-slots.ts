@@ -1,5 +1,5 @@
 import type { CalendarEvent, EventOccurrence, GroupMember } from '../../database/types.ts';
-import { getDayRangeUtc, localCalendarDate, storedInstantMs } from '../../utils/date.ts';
+import { allDayDates, getDayRangeUtc, localCalendarDate, storedInstantMs } from '../../utils/date.ts';
 import { logger } from '../../utils/logger.ts';
 
 const freeSlotsLogger = logger.child({ module: 'free-slots' });
@@ -105,6 +105,36 @@ function timedSpan(occurrence: EventOccurrence): TimeSpan | null {
 /** The time an occurrence occupies, or null when its stored times cannot be read. */
 function occurrenceBusySpan(occurrence: EventOccurrence, timezone: string): TimeSpan | null {
   return occurrence.event.all_day === 1 ? allDaySpan(occurrence, timezone) : timedSpan(occurrence);
+}
+
+/**
+ * Whether a calendar listing of `window` should show the occurrence: it starts inside the window
+ * or started earlier and its stated end is still after the window start. A timed event without a
+ * usable end is a moment at its start (unlike free-slot busy time, which assumes a minimum
+ * block). All-day values cover the local days `allDayDates` assigns them, the same dates the
+ * listing prints. Unreadable stored times count as overlapping, so an event that cannot be placed
+ * is never hidden.
+ */
+export function overlapsWindow(occurrence: EventOccurrence, window: TimeSpan, timezone: string): boolean {
+  if (occurrence.event.all_day === 1) {
+    try {
+      const { first, endExclusive } = allDayDates(occurrence.occurrence_start, occurrence.occurrence_end, timezone);
+      const startMs = localDayStartMs(first, timezone);
+      const endMs = localDayStartMs(endExclusive ?? nextCalendarDate(first), timezone);
+      return startMs < window.endMs && endMs > window.startMs;
+    } catch {
+      // An unreadable or impossible stored date cannot be placed; listing it beats hiding it.
+      freeSlotsLogger.warn(
+        { eventId: occurrence.event.id, startAt: occurrence.occurrence_start },
+        'Unreadable all-day date listed as overlapping the window',
+      );
+      return true;
+    }
+  }
+  const startMs = storedInstantMs(occurrence.occurrence_start);
+  if (Number.isNaN(startMs)) return true;
+  if (startMs >= window.startMs) return startMs < window.endMs;
+  return occurrence.occurrence_end !== null && storedInstantMs(occurrence.occurrence_end) > window.startMs;
 }
 
 function clipToWindow(spans: TimeSpan[], window: TimeSpan): TimeSpan[] {

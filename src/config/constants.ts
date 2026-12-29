@@ -691,23 +691,23 @@ export const MSG = {
           },
           dateTime: (date: string, time: string) => `${date}, ${time}`,
           dayUpcoming: (relative: string | null, date: string, calendar: string) =>
-            `No events ${calendar} start ${relative ? `${relative}, ${date}` : `on ${date}`}.`,
+            `Nothing is scheduled ${calendar} for ${relative ? `${relative}, ${date}` : date}.`,
           dayPast: (relative: string | null, date: string, calendar: string) =>
-            `No events ${calendar} started ${relative ? `${relative}, ${date}` : `on ${date}`}.`,
+            `Nothing was scheduled ${calendar} ${relative ? `${relative}, ${date}` : `on ${date}`}.`,
           window: (relative: string | null, date: string, from: string, to: string, calendar: string) =>
-            `No events ${calendar} start ${relative ? `${relative}, ${date},` : `on ${date}`} between ${from} and ${to}.`,
+            `Nothing is scheduled ${calendar} ${relative ? `${relative}, ${date},` : `on ${date}`} between ${from} and ${to}.`,
           windowSpan: (from: string, to: string, calendar: string) =>
-            `No events ${calendar} start between ${from} and ${to}.`,
+            `Nothing is scheduled ${calendar} between ${from} and ${to}.`,
           windowPast: (relative: string | null, date: string, from: string, to: string, calendar: string) =>
-            `No events ${calendar} started ${relative ? `${relative}, ${date},` : `on ${date}`} between ${from} and ${to}.`,
+            `Nothing was scheduled ${calendar} ${relative ? `${relative}, ${date},` : `on ${date}`} between ${from} and ${to}.`,
           windowSpanPast: (from: string, to: string, calendar: string) =>
-            `No events ${calendar} started between ${from} and ${to}.`,
+            `Nothing was scheduled ${calendar} between ${from} and ${to}.`,
           rangeUpcoming: (from: string, to: string, calendar: string) =>
-            `No events ${calendar} start between ${from} and ${to}.`,
+            `Nothing is scheduled ${calendar} between ${from} and ${to}.`,
           rangePast: (from: string, to: string, calendar: string) =>
-            `No events ${calendar} started between ${from} and ${to}.`,
+            `Nothing was scheduled ${calendar} between ${from} and ${to}.`,
           rangeCurrent: (from: string, to: string, calendar: string) =>
-            `No events ${calendar} start between ${from} and ${to}.`,
+            `Nothing is scheduled ${calendar} between ${from} and ${to}.`,
         },
         noEventsMatching: 'No events found matching the query.',
         noEventsMatchingScope: (scope: string) =>
@@ -1720,23 +1720,23 @@ export const MSG = {
           },
           dateTime: (date: string, time: string) => `${date} ${time}`,
           dayUpcoming: (relative: string | null, date: string, calendar: string) =>
-            `На ${relative ? `${relative}, ${date},` : date} ${calendar} пока нет событий, которые начинаются в этот день.`,
+            `На ${relative ? `${relative}, ${date},` : date} ${calendar} пока ничего не запланировано.`,
           dayPast: (relative: string | null, date: string, calendar: string) =>
-            `${relative ? `${capitalize(relative)}, ${date},` : date} ${calendar} не было событий, которые начинались в этот день.`,
+            `${relative ? `${capitalize(relative)}, ${date},` : date} ${calendar} ничего не было запланировано.`,
           window: (relative: string | null, date: string, from: string, to: string, calendar: string) =>
-            `${relative ? `${capitalize(relative)}, ${date},` : date} с ${from} до ${to} ${calendar} нет событий, которые начинаются в это время.`,
+            `${relative ? `${capitalize(relative)}, ${date},` : date} с ${from} до ${to} ${calendar} ничего не запланировано.`,
           windowSpan: (from: string, to: string, calendar: string) =>
-            `С ${from} до ${to} ${calendar} нет событий, которые начинаются в это время.`,
+            `С ${from} до ${to} ${calendar} ничего не запланировано.`,
           windowPast: (relative: string | null, date: string, from: string, to: string, calendar: string) =>
-            `${relative ? `${capitalize(relative)}, ${date},` : date} с ${from} до ${to} ${calendar} не было событий, которые начинались в это время.`,
+            `${relative ? `${capitalize(relative)}, ${date},` : date} с ${from} до ${to} ${calendar} ничего не было запланировано.`,
           windowSpanPast: (from: string, to: string, calendar: string) =>
-            `С ${from} до ${to} ${calendar} не было событий, которые начинались в это время.`,
+            `С ${from} до ${to} ${calendar} ничего не было запланировано.`,
           rangeUpcoming: (from: string, to: string, calendar: string) =>
-            `С ${from} по ${to} ${calendar} пока нет событий, которые начинаются в эти дни.`,
+            `С ${from} по ${to} ${calendar} пока ничего не запланировано.`,
           rangePast: (from: string, to: string, calendar: string) =>
-            `С ${from} по ${to} ${calendar} не было событий, которые начинались в эти дни.`,
+            `С ${from} по ${to} ${calendar} ничего не было запланировано.`,
           rangeCurrent: (from: string, to: string, calendar: string) =>
-            `С ${from} по ${to} ${calendar} нет событий, которые начинаются в эти дни.`,
+            `С ${from} по ${to} ${calendar} ничего не запланировано.`,
         },
         noEventsMatching: 'Событий по запросу не найдено.',
         noEventsMatchingScope: (scope: string) =>

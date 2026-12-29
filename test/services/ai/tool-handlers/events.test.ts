@@ -92,7 +92,7 @@ describe('event tool handlers', () => {
         end_date: '2026-03-15T23:59:59Z',
       });
       expect(result.success).toBe(true);
-      expect(result.output).toContain('No events');
+      expect(result.output).toContain('Nothing was scheduled in your calendar on March 15');
     });
 
     describe('empty successful read names the checked day and calendar', () => {
@@ -112,16 +112,14 @@ describe('event tool handlers', () => {
         const result = await handleGetEvents(ctx, { start_date: '2026-09-20', end_date: '2026-09-20' });
         expect(result.success).toBe(true);
         expect(result.data).toEqual([]);
-        expect(result.output).toBe(
-          'На завтра, 20 сентября, в твоём календаре пока нет событий, которые начинаются в этот день.',
-        );
+        expect(result.output).toBe('На завтра, 20 сентября, в твоём календаре пока ничего не запланировано.');
         expect(result.output).not.toMatch(/диапазон|не найдено|свобод/i);
       });
 
       test('English wording is equally specific', async () => {
         ctx.user.language = 'en';
         const result = await handleGetEvents(ctx, { start_date: '2026-09-20', end_date: '2026-09-20' });
-        expect(result.output).toBe('No events in your calendar start tomorrow, September 20.');
+        expect(result.output).toBe('Nothing is scheduled in your calendar for tomorrow, September 20.');
       });
 
       test('an event on another day does not leak into the empty answer for tomorrow', async () => {
@@ -133,9 +131,7 @@ describe('event tool handlers', () => {
           timezone: 'Europe/Belgrade',
         });
         const result = await handleGetEvents(ctx, { start_date: '2026-09-20', end_date: '2026-09-20' });
-        expect(result.output).toBe(
-          'На завтра, 20 сентября, в твоём календаре пока нет событий, которые начинаются в этот день.',
-        );
+        expect(result.output).toBe('На завтра, 20 сентября, в твоём календаре пока ничего не запланировано.');
       });
 
       test('group scope names the group calendar', async () => {
@@ -143,9 +139,7 @@ describe('event tool handlers', () => {
           { ...ctx, isGroup: true, groupChatId: -100777, chatId: -100777 },
           { start_date: '2026-09-20', end_date: '2026-09-20', scope: 'group' },
         );
-        expect(result.output).toBe(
-          'На завтра, 20 сентября, в календаре этой группы пока нет событий, которые начинаются в этот день.',
-        );
+        expect(result.output).toBe('На завтра, 20 сентября, в календаре этой группы пока ничего не запланировано.');
       });
 
       test('a delegated read names the selected calendar, not the caller calendar', async () => {
@@ -166,9 +160,7 @@ describe('event tool handlers', () => {
           end_date: '2026-09-20',
           owner_id: OWNER_ID,
         });
-        expect(result.output).toBe(
-          'На завтра, 20 сентября, в выбранном календаре пока нет событий, которые начинаются в этот день.',
-        );
+        expect(result.output).toBe('На завтра, 20 сентября, в выбранном календаре пока ничего не запланировано.');
       });
 
       test('an hour-only query says nothing starts then, never that the day is free', async () => {
@@ -176,9 +168,7 @@ describe('event tool handlers', () => {
           start_date: '2026-09-20T09:00:00+02:00',
           end_date: '2026-09-20T10:00:00+02:00',
         });
-        expect(result.output).toBe(
-          'Завтра, 20 сентября, с 09:00 до 10:00 в твоём календаре нет событий, которые начинаются в это время.',
-        );
+        expect(result.output).toBe('Завтра, 20 сентября, с 09:00 до 10:00 в твоём календаре ничего не запланировано.');
       });
 
       test('UTC-midnight bounds of a day are read and described as that local day', async () => {
@@ -186,9 +176,7 @@ describe('event tool handlers', () => {
           start_date: '2026-09-20T00:00:00Z',
           end_date: '2026-09-20T23:59:59Z',
         });
-        expect(result.output).toBe(
-          'На завтра, 20 сентября, в твоём календаре пока нет событий, которые начинаются в этот день.',
-        );
+        expect(result.output).toBe('На завтра, 20 сентября, в твоём календаре пока ничего не запланировано.');
       });
 
       test('a datetime without an offset is read as UTC by both the query and the answer', async () => {
@@ -202,9 +190,7 @@ describe('event tool handlers', () => {
         const hit = await handleGetEvents(ctx, { start_date: '2026-09-20T07:00:00', end_date: '2026-09-20T08:00:00' });
         expect(hit.output).toContain('Synthetic standup');
         const miss = await handleGetEvents(ctx, { start_date: '2026-09-20T08:00:00', end_date: '2026-09-20T09:00:00' });
-        expect(miss.output).toBe(
-          'Завтра, 20 сентября, с 10:00 до 11:00 в твоём календаре нет событий, которые начинаются в это время.',
-        );
+        expect(miss.output).toBe('Завтра, 20 сентября, с 10:00 до 11:00 в твоём календаре ничего не запланировано.');
       });
 
       test('space-separated datetimes and colon-less offsets name the same instant as the query', async () => {
@@ -212,38 +198,16 @@ describe('event tool handlers', () => {
           start_date: '2026-09-20 07:00:00',
           end_date: '2026-09-20 08:00:00',
         });
-        expect(spaced.output).toBe(
-          'Завтра, 20 сентября, с 09:00 до 10:00 в твоём календаре нет событий, которые начинаются в это время.',
-        );
+        expect(spaced.output).toBe('Завтра, 20 сентября, с 09:00 до 10:00 в твоём календаре ничего не запланировано.');
         const compact = await handleGetEvents(ctx, {
           start_date: '2026-09-20T09:00:00.123456+0200',
           end_date: '2026-09-20T10:00:00+0200',
         });
-        expect(compact.output).toBe(
-          'Завтра, 20 сентября, с 09:00 до 10:00 в твоём календаре нет событий, которые начинаются в это время.',
-        );
-      });
-
-      test('an overnight event that started the day before is not denied by the empty-day answer', async () => {
-        // Starts 22:00 on the 19th, ends 02:00 on the 20th (Belgrade). The start-matching read omits it
-        // (tracked by #570), so the answer may only claim that nothing STARTS on the 20th.
-        ctx.eventService.createEvent({
-          user_id: USER_ID,
-          title: 'Synthetic night train',
-          start_at: '2026-09-19T20:00:00Z',
-          end_at: '2026-09-20T00:00:00Z',
-          timezone: 'Europe/Belgrade',
-        });
-        const result = await handleGetEvents(ctx, { start_date: '2026-09-20', end_date: '2026-09-20' });
-        expect(result.data).toEqual([]);
-        expect(result.output).toBe(
-          'На завтра, 20 сентября, в твоём календаре пока нет событий, которые начинаются в этот день.',
-        );
-        expect(result.output).not.toMatch(/ничего не запланировано|свобод/i);
+        expect(compact.output).toBe('Завтра, 20 сентября, с 09:00 до 10:00 в твоём календаре ничего не запланировано.');
       });
 
       test('a failed read propagates instead of becoming an empty-calendar answer', async () => {
-        ctx.eventService.getEventsInRange = () => {
+        ctx.eventService.getEventsOverlappingRange = () => {
           throw new Error('Synthetic storage failure');
         };
         await expect(handleGetEvents(ctx, { start_date: '2026-09-20', end_date: '2026-09-20' })).rejects.toThrow(
@@ -263,7 +227,7 @@ describe('event tool handlers', () => {
         ['2026-02-30T00:00:00Z', '2026-02-30T23:59:59Z'],
       ])('a reversed, zero-length or unparseable interval %s .. %s is rejected before any read', async (start, end) => {
         let reads = 0;
-        ctx.eventService.getEventsInRange = () => {
+        ctx.eventService.getEventsOverlappingRange = () => {
           reads++;
           return [];
         };
@@ -272,6 +236,153 @@ describe('event tool handlers', () => {
         expect(result.mutationState).toBe('not_applied');
         expect(result.error).toContain('INVALID_RANGE');
         expect(reads).toBe(0);
+      });
+    });
+
+    describe('events that started earlier and still overlap the range are read (#570)', () => {
+      const OWNER_ID = 456;
+      const OTHER_USER = 789;
+      const GROUP_CHAT = -100777;
+      const events = (...titles: string[]) => titles.map((title) => expect.objectContaining({ title }));
+      // 22:00 on Saturday the 19th until 02:00 on the 20th in Belgrade.
+      const overnight = {
+        start_at: '2026-09-19T20:00:00Z',
+        end_at: '2026-09-20T00:00:00Z',
+        timezone: 'Europe/Belgrade',
+      };
+
+      beforeEach(() => {
+        setSystemTime(new Date('2026-09-19T19:30:00Z'));
+        ctx.user.timezone = 'Europe/Belgrade';
+        ctx.user.language = 'ru';
+      });
+      afterEach(() => {
+        setSystemTime();
+      });
+
+      test('an overnight event from the previous day is listed for the next day', async () => {
+        ctx.eventService.createEvent({ user_id: USER_ID, title: 'Synthetic night train', ...overnight });
+        const result = await handleGetEvents(ctx, { start_date: '2026-09-20', end_date: '2026-09-20' });
+        expect(result.success).toBe(true);
+        expect(result.data).toEqual(events('Synthetic night train'));
+        expect(result.output).toContain('title: Synthetic night train');
+        expect(result.output).toContain('start_utc: 2026-09-19T20:00:00.000Z');
+      });
+
+      test('an hour window inside a long event lists that event', async () => {
+        ctx.eventService.createEvent({
+          user_id: USER_ID,
+          title: 'Synthetic workshop',
+          start_at: '2026-09-20T06:00:00Z',
+          end_at: '2026-09-20T12:00:00Z',
+          timezone: 'Europe/Belgrade',
+        });
+        const result = await handleGetEvents(ctx, {
+          start_date: '2026-09-20T10:00:00+02:00',
+          end_date: '2026-09-20T11:00:00+02:00',
+        });
+        expect(result.data).toEqual(events('Synthetic workshop'));
+      });
+
+      test('an event that ends at local midnight or has no end stays on its own day', async () => {
+        ctx.eventService.createEvent({
+          user_id: USER_ID,
+          title: 'Synthetic late show',
+          start_at: '2026-09-19T20:00:00Z',
+          end_at: '2026-09-19T22:00:00Z',
+          timezone: 'Europe/Belgrade',
+        });
+        ctx.eventService.createEvent({
+          user_id: USER_ID,
+          title: 'Synthetic bedtime note',
+          start_at: '2026-09-19T21:50:00Z',
+          timezone: 'Europe/Belgrade',
+        });
+        const result = await handleGetEvents(ctx, { start_date: '2026-09-20', end_date: '2026-09-20' });
+        expect(result.data).toEqual([]);
+        expect(result.output).toBe('На завтра, 20 сентября, в твоём календаре пока ничего не запланировано.');
+      });
+
+      test('a multi-day all-day trip that began earlier is listed; one that ended is not', async () => {
+        const allDay = (title: string, start_at: string, end_at: string) =>
+          ctx.eventService.createEvent({
+            user_id: USER_ID,
+            title,
+            start_at,
+            end_at,
+            all_day: true,
+            timezone: 'Europe/Belgrade',
+          });
+        allDay('Synthetic trip', '2026-09-18', '2026-09-21');
+        allDay('Synthetic conference', '2026-09-17', '2026-09-20');
+        const result = await handleGetEvents(ctx, { start_date: '2026-09-20', end_date: '2026-09-20' });
+        expect(result.data).toEqual(events('Synthetic trip'));
+      });
+
+      test('an overnight occurrence of a recurring series from the previous day is listed', async () => {
+        ctx.eventService.createEvent({
+          user_id: USER_ID,
+          title: 'Synthetic weekly night shift',
+          start_at: '2026-09-12T20:00:00Z',
+          end_at: '2026-09-13T00:00:00Z',
+          timezone: 'Europe/Belgrade',
+          recurrence_rule: 'FREQ=WEEKLY',
+        });
+        const result = await handleGetEvents(ctx, { start_date: '2026-09-20', end_date: '2026-09-20' });
+        expect(result.data).toEqual(events('Synthetic weekly night shift'));
+        expect(result.output).toContain('start_utc: 2026-09-19T20:00:00.000Z');
+      });
+
+      test('a group read lists the overnight group event and nothing personal', async () => {
+        new UserRepository(db).create({ telegram_id: OTHER_USER, timezone: 'Europe/Belgrade' });
+        ctx.eventService.createEvent({
+          user_id: OTHER_USER,
+          title: 'Synthetic group vigil',
+          ...overnight,
+          owner_type: 'group',
+          group_id: GROUP_CHAT,
+          created_by: OTHER_USER,
+        });
+        ctx.eventService.createEvent({ user_id: USER_ID, title: 'Synthetic night train', ...overnight });
+        const result = await handleGetEvents(
+          { ...ctx, isGroup: true, groupChatId: GROUP_CHAT, chatId: GROUP_CHAT },
+          { start_date: '2026-09-20', end_date: '2026-09-20', scope: 'group' },
+        );
+        expect(result.data).toEqual(events('Synthetic group vigil'));
+      });
+
+      test('a delegated read lists the owner overnight event', async () => {
+        new UserRepository(db).create({ telegram_id: OWNER_ID, timezone: 'Europe/Belgrade' });
+        const secretaryRepo = new SecretaryRepository(db);
+        const grant = secretaryRepo.upsert({ owner_id: OWNER_ID, secretary_id: USER_ID, permission: 'read' });
+        secretaryRepo.updateStatus(grant.id, 'active');
+        ctx.eventService.createEvent({ user_id: OWNER_ID, title: 'Synthetic owner flight', ...overnight });
+        const delegatedCtx: AgentContext = {
+          ...ctx,
+          secretary: {
+            secretaryRepo,
+            secretaryForLine: undefined,
+            calendarProposalRepo: new CalendarProposalRepository(db),
+          },
+        };
+        const result = await handleGetEvents(delegatedCtx, {
+          start_date: '2026-09-20',
+          end_date: '2026-09-20',
+          owner_id: OWNER_ID,
+        });
+        expect(result.data).toEqual(events('Synthetic owner flight'));
+      });
+
+      test('a floating all-day date is its own local day for a user west of UTC', async () => {
+        setSystemTime(new Date('2026-09-27T20:00:00Z'));
+        ctx.user.timezone = 'America/Los_Angeles';
+        const allDay = (title: string, start_at: string) =>
+          ctx.eventService.createEvent({ user_id: USER_ID, title, start_at, all_day: true, timezone: 'UTC' });
+        allDay('Synthetic date-only holiday', '2026-09-28');
+        allDay('Synthetic midnight holiday', '2026-09-28T00:00:00Z');
+        allDay('Synthetic next-day holiday', '2026-09-29');
+        const result = await handleGetEvents(ctx, { start_date: '2026-09-28', end_date: '2026-09-28' });
+        expect(result.data).toEqual(events('Synthetic date-only holiday', 'Synthetic midnight holiday'));
       });
     });
 
