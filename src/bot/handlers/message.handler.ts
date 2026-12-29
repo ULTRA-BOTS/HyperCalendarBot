@@ -10,6 +10,7 @@ import { CB, t } from '../../config/constants.ts';
 import type { CalendarProposalRepository } from '../../database/repositories/calendar-proposal.repository.ts';
 import type { ChatHistoryRepository } from '../../database/repositories/chat-history.repository.ts';
 import type { ContactRepository } from '../../database/repositories/contact.repository.ts';
+import type { CallSettingsStore } from '../../database/repositories/call-settings.repository.ts';
 import type { EditProposalRepository } from '../../database/repositories/edit-proposal.repository.ts';
 import type { EventReminderRepository } from '../../database/repositories/event-reminder.repository.ts';
 import type { FeedbackRepository } from '../../database/repositories/feedback.repository.ts';
@@ -28,7 +29,6 @@ import type {
   NotificationPreferencesRow,
   NotificationPreferencesUpdate,
   User,
-  UserCallSettings,
 } from '../../database/types.ts';
 import type { CalendarBotAgent } from '../../services/ai/agent.ts';
 import { aiStreamRound } from '../../services/ai/streaming.ts';
@@ -117,12 +117,7 @@ export interface MessageHandlerDeps {
   };
   /** Voice-call reminders; present only when the call queue runs (the shared MTProto service tier is on). */
   callQueue?: { enqueue(userId: number, text: string): Promise<void> };
-  callSettingsRepo?: {
-    get(userId: number): UserCallSettings | null;
-    ensureDefaults(userId: number): void;
-    setEnabled(userId: number, enabled: boolean): void;
-    setLanguage(userId: number, lang: string): void;
-  };
+  callSettingsRepo?: CallSettingsStore;
   googleCalendarRepo?: GoogleCalendarRepository;
   googleSchedulePush?: (
     userId: number,

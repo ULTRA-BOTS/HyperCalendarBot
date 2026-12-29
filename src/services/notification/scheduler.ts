@@ -411,18 +411,21 @@ export class NotificationScheduler {
         this.deps.enqueue('event_reminder_batch', firstReminder.user_id, logId, payload);
         notifyLogger.info({ userId: firstReminder.user_id, count: group.length }, 'Batch event reminder enqueued');
 
-        if (this.isCallAllowed(firstReminder.user_id, nowUtc, user.timezone)) {
-          const ttsText = renderBatchReminderForSpeech({
-            lang: user.language ?? 'en',
-            items: batchItems.map((item) => ({
-              event_title: item.event_title,
-              event_start_at: item.event_start_at,
-              timezone: user.timezone,
-            })),
-          });
-          this.deps.enqueueCall?.({ userId: firstReminder.user_id, ttsText, language: user.language ?? 'en' });
-          notifyLogger.info({ userId: firstReminder.user_id, count: group.length }, 'Batch voice call enqueued');
-        }
+        this.maybeEnqueueCall(
+          nowUtc,
+          user.timezone,
+          { userId: firstReminder.user_id, language: user.language ?? 'en' },
+          'Batch reminder',
+          () =>
+            renderBatchReminderForSpeech({
+              lang: user.language ?? 'en',
+              items: batchItems.map((item) => ({
+                event_title: item.event_title,
+                event_start_at: item.event_start_at,
+                timezone: user.timezone,
+              })),
+            }),
+        );
         continue;
       }
 
@@ -468,24 +471,22 @@ export class NotificationScheduler {
       this.deps.enqueue('event_reminder', reminder.user_id, logId, payload);
       notifyLogger.info({ userId: reminder.user_id, eventId: reminder.event_id }, 'Event reminder enqueued');
 
-      if (this.isCallAllowed(reminder.user_id, nowUtc, user.timezone)) {
-        const ttsText = renderReminderForSpeech({
-          title: reminder.event_title,
-          startAt: reminder.event_start_at,
-          timezone: user.timezone,
-          location: reminder.event_location,
-          // Only a confirmed venue is spoken; otherwise the typed text.
-          venueName: reminder.event_location_verified === 1 ? reminder.event_venue_name : null,
-          language: user.language,
-        });
-        this.deps.enqueueCall?.({
-          userId: reminder.user_id,
-          eventId: reminder.event_id,
-          ttsText,
-          language: user.language,
-        });
-        notifyLogger.info({ userId: reminder.user_id, eventId: reminder.event_id }, 'Voice call enqueued');
-      }
+      this.maybeEnqueueCall(
+        nowUtc,
+        user.timezone,
+        { userId: reminder.user_id, eventId: reminder.event_id, language: user.language },
+        'Event reminder',
+        () =>
+          renderReminderForSpeech({
+            title: reminder.event_title,
+            startAt: reminder.event_start_at,
+            timezone: user.timezone,
+            location: reminder.event_location,
+            // Only a confirmed venue is spoken; otherwise the typed text.
+            venueName: reminder.event_location_verified === 1 ? reminder.event_venue_name : null,
+            language: user.language,
+          }),
+      );
     }
 
     // 2. Morning agendas
@@ -526,11 +527,9 @@ export class NotificationScheduler {
       this.deps.enqueue('morning_agenda', pref.user_id, logId, payload);
       notifyLogger.info({ userId: pref.user_id }, 'Morning agenda enqueued');
 
-      if (this.isCallAllowed(pref.user_id, nowUtc, pref.timezone)) {
-        const ttsText = renderMorningAgendaForSpeech({ lang, dateLabel, events: agendaEvents });
-        this.deps.enqueueCall?.({ userId: pref.user_id, ttsText, language: lang });
-        notifyLogger.info({ userId: pref.user_id }, 'Morning agenda voice call enqueued');
-      }
+      this.maybeEnqueueCall(nowUtc, pref.timezone, { userId: pref.user_id, language: lang }, 'Morning agenda', () =>
+        renderMorningAgendaForSpeech({ lang, dateLabel, events: agendaEvents }),
+      );
     }
 
     // 2b. Standalone clock-change notifications for users without morning agenda
@@ -652,11 +651,9 @@ export class NotificationScheduler {
       this.deps.enqueue('evening_review', pref.user_id, logId, payload);
       notifyLogger.info({ userId: pref.user_id }, 'Evening review enqueued');
 
-      if (this.isCallAllowed(pref.user_id, nowUtc, pref.timezone)) {
-        const ttsText = renderEveningReviewForSpeech({ lang, dateLabel, events: agendaEvents });
-        this.deps.enqueueCall?.({ userId: pref.user_id, ttsText, language: lang });
-        notifyLogger.info({ userId: pref.user_id }, 'Evening review voice call enqueued');
-      }
+      this.maybeEnqueueCall(nowUtc, pref.timezone, { userId: pref.user_id, language: lang }, 'Evening review', () =>
+        renderEveningReviewForSpeech({ lang, dateLabel, events: agendaEvents }),
+      );
     }
 
     // 5. Weekly digest (Sunday only, at user's evening_review_time)
@@ -738,17 +735,34 @@ export class NotificationScheduler {
         this.deps.enqueue('weekly_digest', pref.user_id, logId, payload);
         notifyLogger.info({ userId: pref.user_id, week: weekStr }, 'Weekly digest enqueued');
 
-        if (this.isCallAllowed(pref.user_id, nowUtc, pref.timezone)) {
-          const digestDays = days.map((d) => ({
-            dayLabel: d.dayLabel,
-            events: d.events.map((e) => ({ title: e.title, startTime: e.startTime })),
-          }));
-          const ttsText = renderWeeklyDigestForSpeech({ lang, weekRange, days: digestDays });
-          this.deps.enqueueCall?.({ userId: pref.user_id, ttsText, language: lang });
-          notifyLogger.info({ userId: pref.user_id, week: weekStr }, 'Weekly digest voice call enqueued');
-        }
+        this.maybeEnqueueCall(nowUtc, pref.timezone, { userId: pref.user_id, language: lang }, 'Weekly digest', () =>
+          renderWeeklyDigestForSpeech({
+            lang,
+            weekRange,
+            days: days.map((d) => ({
+              dayLabel: d.dayLabel,
+              events: d.events.map((e) => ({ title: e.title, startTime: e.startTime })),
+            })),
+          }),
+        );
       }
     }
+  }
+
+  /**
+   * Queues a voice call of a notification that was just sent as text, when the user's call settings allow
+   * one now. The speech is rendered only for an allowed call.
+   */
+  private maybeEnqueueCall(
+    nowUtc: Date,
+    timezone: string,
+    call: Omit<EnqueueCallData, 'ttsText'>,
+    kind: string,
+    renderSpeech: () => string,
+  ): void {
+    if (!this.deps.enqueueCall || !this.isCallAllowed(call.userId, nowUtc, timezone)) return;
+    this.deps.enqueueCall({ ...call, ttsText: renderSpeech() });
+    notifyLogger.info({ userId: call.userId, eventId: call.eventId }, `${kind} voice call enqueued`);
   }
 
   /** Call quiet hours and the daily cap are user-local: HH:MM on the user's clock, the day from local midnight. */

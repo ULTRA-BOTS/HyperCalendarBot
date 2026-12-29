@@ -40,3 +40,6 @@ export class CallSettingsRepository {
     return row?.enabled === 1;
   }
 }
+
+/** The call-settings operations the bot and the agent use; `db.callSettings` satisfies it. */
+export type CallSettingsStore = Pick<CallSettingsRepository, 'get' | 'ensureDefaults' | 'setEnabled' | 'setLanguage'>;
