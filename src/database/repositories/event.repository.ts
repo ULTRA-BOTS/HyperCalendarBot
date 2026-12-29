@@ -685,6 +685,45 @@ export class EventRepository {
     this.db.prepare(`UPDATE events SET ${fields.join(', ')} WHERE id = ?`).run(...values);
   }
 
+  /**
+   * Marks the event's Google copy out of date. Every call advances sync_version, so a push that read
+   * the event before this change cannot mark it synced (recordPush).
+   */
+  markPendingPush(eventId: number): void {
+    this.db
+      .prepare(
+        `UPDATE events SET sync_status = 'pending_push', sync_version = sync_version + 1,
+         updated_at = datetime('now') WHERE id = ?`,
+      )
+      .run(eventId);
+  }
+
+  /**
+   * Records a finished push of the event as it was at `pushedVersion`. The Google copy's id and etag
+   * are always stored; the row becomes synced only when no change was marked pending since that
+   * version was read; otherwise it stays pending_push for the push queued with the newer change.
+   * Returns whether the row is now synced.
+   */
+  recordPush(
+    eventId: number,
+    pushedVersion: number,
+    copy: { google_event_id?: string; google_etag?: string },
+  ): boolean {
+    const row = this.db
+      .prepare<{ sync_status: string }, SQLQueryBindings[]>(
+        `UPDATE events SET
+           google_event_id = COALESCE(?, google_event_id),
+           google_etag = COALESCE(?, google_etag),
+           last_synced_at = ?,
+           sync_status = CASE WHEN sync_version = ? THEN 'synced' ELSE sync_status END,
+           updated_at = datetime('now')
+         WHERE id = ?
+         RETURNING sync_status`,
+      )
+      .get(copy.google_event_id ?? null, copy.google_etag ?? null, new Date().toISOString(), pushedVersion, eventId);
+    return row?.sync_status === 'synced';
+  }
+
   clearGoogleSync(userId: number): void {
     this.db
       .prepare(`

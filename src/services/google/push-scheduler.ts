@@ -33,7 +33,7 @@ export function createPushScheduler(
     }
 
     if (action !== 'delete') {
-      eventRepo.updateSyncFields(eventId, { sync_status: 'pending_push' });
+      eventRepo.markPendingPush(eventId);
     }
 
     const jobData: GoogleSyncJobData = {
