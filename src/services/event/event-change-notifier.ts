@@ -105,8 +105,17 @@ export class EventChangeNotifier {
     }
   }
 
-  async onEventDeleted(params: { event: CalendarEvent; source: ChangeSource }): Promise<void> {
-    const { event, source } = params;
+  /**
+   * `notifyParticipants: false` keeps every side effect of the delete (invitation cards, the
+   * participants' Google copies, the sync rows) but sends no new message to the participants: a
+   * deletion read from Google that is over, or of unknown age, is not news to them.
+   */
+  async onEventDeleted(params: {
+    event: CalendarEvent;
+    source: ChangeSource;
+    notifyParticipants?: boolean;
+  }): Promise<void> {
+    const { event, source, notifyParticipants = true } = params;
     if (event.owner_type !== 'user') return;
 
     const participants = this.deps.participantRepo.getByEvent(event.id);
@@ -140,10 +149,15 @@ export class EventChangeNotifier {
     }
 
     for (const p of active) {
-      const lang = this.deps.getUserLang(p.user_id);
-      await this.deps.notifyUser(p.user_id, t(lang).sync.eventCancelled(event.title)).catch((err) => {
-        logger.error({ err, userId: p.user_id, eventId: event.id }, 'Failed to notify participant about event delete');
-      });
+      if (notifyParticipants) {
+        const lang = this.deps.getUserLang(p.user_id);
+        await this.deps.notifyUser(p.user_id, t(lang).sync.eventCancelled(event.title)).catch((err) => {
+          logger.error(
+            { err, userId: p.user_id, eventId: event.id },
+            'Failed to notify participant about event delete',
+          );
+        });
+      }
 
       const copy = copies.get(p.user_id);
       await this.deps.syncQueue
