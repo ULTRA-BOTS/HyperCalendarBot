@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { t, toLang } from '../../config/constants.ts';
 import { formatTime } from '../../utils/date.ts';
 import { jsonCodec } from '../../utils/json-codec.ts';
+import { cmdLogger } from '../../utils/logger.ts';
 import { DAY_MS, relativeDayWord } from '../ai/empty-agenda.ts';
 import type { EventSummary } from './variable-resolver.ts';
 
@@ -14,7 +15,15 @@ const EventsListCodec = jsonCodec(
 const FreeSlotsCodec = jsonCodec(z.array(z.object({ start: z.string(), end: z.string() })));
 const SearchResultsCodec = jsonCodec(z.array(z.object({ title: z.string(), start_at: z.string() })));
 const HolidaysCodec = jsonCodec(z.array(z.object({ name: z.string(), date: z.string() })));
-const SettingsCodec = jsonCodec(z.record(z.string(), z.union([z.string(), z.number(), z.boolean(), z.null()])));
+const SettingValue = z.union([z.string(), z.number(), z.boolean(), z.null()]);
+/** A single category (`{ timezone: … }`) or every category at once (`{ general: { timezone: … }, … }`). */
+const SettingsCodec = jsonCodec(z.record(z.string(), z.union([SettingValue, z.record(z.string(), SettingValue)])));
+
+/**
+ * A line of the event tools' text for the AI agent (`id: 239, title: Standup, start: …, created_by: …`).
+ * Only detected, never read: the events themselves come from the result's structured data.
+ */
+const AGENT_EVENT_RECORD = /^id: \d+, title: /m;
 
 /**
  * Render events the user can read: `HH:MM  Title`. When every event falls on today
@@ -72,7 +81,14 @@ export function formatResponse(
         return formatText(toolOutput);
     }
   } catch {
-    // On any error (JSON parse, etc.), fall back to raw text
+    // The output is not the declared format. An empty-day notice or a status line is written for
+    // the user and is shown as is; the event tools' record lines are written for the AI agent and
+    // are not. Logged without the text, which holds calendar data.
+    if (AGENT_EVENT_RECORD.test(toolOutput)) {
+      cmdLogger.warn({ format }, 'Intent answer holds AI-facing event records and no event data, not shown');
+      return t(toLang(language)).intentWorkflow.resultNotShown;
+    }
+    cmdLogger.warn({ format }, 'Intent answer does not match its declared format, showing the tool text');
     return toolOutput;
   }
 }
@@ -188,13 +204,13 @@ function formatHolidays(output: string, _language: string): string {
   return holidays.map((h) => `${h.name} (${h.date})`).join('\n');
 }
 
+/** Throws on anything it cannot render, so formatResponse falls back to the tool's own text. */
 function formatSettings(output: string, _language: string): string {
-  const result = SettingsCodec.safeParse(output);
-  if (!result.success) {
-    return '';
-  }
-
-  return Object.entries(result.data)
-    .map(([key, value]) => `${key}: ${value}`)
-    .join('\n');
+  const lines = Object.entries(SettingsCodec.parse(output)).flatMap(([key, value]) =>
+    value !== null && typeof value === 'object'
+      ? [`${key}:`, ...Object.entries(value).map(([name, setting]) => `  ${name}: ${setting}`)]
+      : [`${key}: ${value}`],
+  );
+  if (lines.length === 0) throw new Error('settings output holds no setting');
+  return lines.join('\n');
 }

@@ -63,12 +63,13 @@ interface VoiceSettingsResult {
 
 type CallSettingsResult = Omit<UserCallSettings, 'user_id' | 'updated_at'>;
 type PrivacySettingsResult = Omit<SharingSettings, 'user_id' | 'updated_at'>;
+type NotificationSettingsResult = Omit<NotificationPreferencesRow, 'user_id' | 'updated_at'>;
 
 type ResultCategory = Exclude<SettingsCategory, 'assistant'>;
 
 interface AllSettingsResult {
   general?: GeneralSettingsResult;
-  notifications?: NotificationPreferencesRow;
+  notifications?: NotificationSettingsResult;
   calls?: CallSettingsResult;
   privacy?: PrivacySettingsResult;
   voice?: VoiceSettingsResult;
@@ -113,7 +114,10 @@ function handleGet(ctx: AgentContext, category?: SettingsCategory): ToolResult {
   if (!category || category === 'notifications') {
     if (ctx.notifications?.notificationPrefs) {
       ctx.notifications?.notificationPrefs.ensureDefaults(ctx.user.telegram_id);
-      result.notifications = ctx.notifications?.notificationPrefs.getPrefs(ctx.user.telegram_id);
+      const { user_id: _uid, updated_at: _uat, ...rest } = ctx.notifications.notificationPrefs.getPrefs(
+        ctx.user.telegram_id,
+      );
+      result.notifications = rest;
     }
   }
 

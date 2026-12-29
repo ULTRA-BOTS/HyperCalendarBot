@@ -30,6 +30,7 @@ import { EventService } from '../../../../src/services/event/event-service.ts';
 import { localToGoogle } from '../../../../src/services/google/event-mapper.ts';
 import type { GroupMemberService } from '../../../../src/services/group/member-service.ts';
 import { HolidayService } from '../../../../src/services/holiday/holiday-service.ts';
+import { formatResponse } from '../../../../src/services/intent/response-formatter.ts';
 import { generateIcs } from '../../../../src/services/ics/generator.ts';
 import { buildUserSessionInvitationText } from '../../../../src/services/telegram-session/invitation-text.ts';
 
@@ -691,6 +692,27 @@ describe('event tool handlers', () => {
       expect(result.success).toBe(true);
       expect(result.output).toContain('Team Standup');
       expect(result.output).not.toContain('Lunch Break');
+    });
+
+    test('the intent formatter never shows the AI-facing text of get_events or search_events', async () => {
+      ctx.eventService.createEvent({
+        user_id: USER_ID,
+        title: 'Team Standup',
+        start_at: '2026-03-15T10:00:00Z',
+        timezone: 'UTC',
+      });
+      const read = await handleGetEvents(ctx, { start_date: '2026-03-15', end_date: '2026-03-15' });
+      const search = await handleSearchEvents(ctx, { query: 'Standup' });
+      for (const [format, output] of [
+        ['events_list', read.output!],
+        ['search_results', search.output!],
+      ] as const) {
+        expect(output, format).toContain('id: ');
+        // A workflow result that lost its event data falls back to this text.
+        const shown = formatResponse(format, output, 'UTC', 'en');
+        expect(shown, format).not.toContain('Team Standup');
+        expect(shown, format).not.toContain('id: ');
+      }
     });
 
     test('returns message when nothing found', async () => {

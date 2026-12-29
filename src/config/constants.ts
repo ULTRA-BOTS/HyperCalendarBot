@@ -160,6 +160,7 @@ export const MSG = {
       weekdaysShort: ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'],
       dayHeading: (relative: string | null, weekday: string, day: string, month: string) =>
         `${relative ? `${capitalize(relative)}, ` : ''}${weekday} ${month}/${day}`,
+      resultNotShown: "I couldn't show that result here. Ask me again in other words.",
     },
     writeOutcomes: {
       completed: 'Completed',
@@ -1187,6 +1188,7 @@ export const MSG = {
       weekdaysShort: ['пн', 'вт', 'ср', 'чт', 'пт', 'сб', 'вс'],
       dayHeading: (relative: string | null, weekday: string, day: string, month: string) =>
         relative ? `${capitalize(relative)}, ${weekday} ${day}.${month}` : `${capitalize(weekday)} ${day}.${month}`,
+      resultNotShown: 'Не получилось показать результат здесь. Спроси ещё раз другими словами.',
     },
     writeOutcomes: {
       completed: 'Выполнено',
