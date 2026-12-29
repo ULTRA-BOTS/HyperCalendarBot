@@ -1,6 +1,7 @@
 import type { CalendarEvent, EventOccurrence, GroupMember } from '../../database/types.ts';
 import { getDayRangeUtc, localCalendarDate, storedInstantMs } from '../../utils/date.ts';
 import { logger } from '../../utils/logger.ts';
+import { expandRecurrence } from './recurrence.ts';
 
 const freeSlotsLogger = logger.child({ module: 'free-slots' });
 
@@ -67,6 +68,22 @@ export function movedExceptionOccurrences(
         exception.end_at ?? (durationMs ? new Date(Date.parse(exception.start_at) + durationMs).toISOString() : null),
       is_exception: true,
     }));
+}
+
+/**
+ * Every occurrence of a recurring template that may occupy time inside [startUtc, endUtc]:
+ * range expansion (cancelled exceptions dropped, in-place edits applied) plus exceptions
+ * moved away from their original date. Moved exceptions are not range-filtered here.
+ */
+export function expandTemplateForOverlap(
+  template: CalendarEvent,
+  exceptions: CalendarEvent[],
+  startUtc: string,
+  endUtc: string,
+): EventOccurrence[] {
+  const { fromUtc, toUtc } = recurrenceExpansionRange(template, startUtc, endUtc);
+  const expanded = expandRecurrence(template, exceptions, fromUtc, toUtc);
+  return [...expanded, ...movedExceptionOccurrences(template, exceptions, expanded)];
 }
 
 function nextCalendarDate(dateIso: string): string {
