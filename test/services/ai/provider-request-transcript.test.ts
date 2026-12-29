@@ -26,6 +26,7 @@ import type { AgentContext, TelegramSender } from '../../../src/services/ai/type
 import { ConversationLogger } from '../../../src/services/conversation-logger.ts';
 import { EventService } from '../../../src/services/event/event-service.ts';
 import { HolidayService } from '../../../src/services/holiday/holiday-service.ts';
+import { restoreEnv } from '../../helpers/env.ts';
 
 type ProviderUnderTest = 'groq' | 'gemini';
 
@@ -249,7 +250,7 @@ beforeEach(() => {
 afterEach(() => {
   closeGeminiQuotaStores();
   resetProviderCircuit();
-  process.env = { ...savedEnv };
+  restoreEnv(savedEnv);
   Object.assign(providerClients, realProviderClients);
 });
 

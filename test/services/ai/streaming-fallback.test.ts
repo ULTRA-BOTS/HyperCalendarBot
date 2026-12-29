@@ -7,6 +7,7 @@
 import { afterEach, beforeEach, describe, expect, mock, test } from 'bun:test';
 import OpenAI from 'openai';
 import { closeGeminiQuotaStores } from '../../../src/services/ai/gemini-quota.ts';
+import { restoreEnv } from '../../helpers/env.ts';
 
 // Build a fake OpenAI client whose chat.completions.create returns a scripted
 // async-iterable stream. Each script entry is one "round" the provider emits.
@@ -137,7 +138,7 @@ beforeEach(() => {
 
 afterEach(() => {
   closeGeminiQuotaStores();
-  process.env = { ...savedEnv };
+  restoreEnv(savedEnv);
   Object.assign(providerClients, realProviderClients);
 });
 

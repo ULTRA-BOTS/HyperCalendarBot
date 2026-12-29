@@ -23,6 +23,7 @@ import {
   resetProviderAlertState,
 } from '../../../src/utils/ai-provider-alert.ts';
 import { resetLogOnce } from '../../../src/utils/logger.ts';
+import { restoreEnv } from '../../helpers/env.ts';
 
 // ── Fake provider clients ──────────────────────────────────────────────────
 
@@ -175,7 +176,7 @@ beforeEach(() => {
 afterEach(() => {
   resetProviderCircuit();
   providerCircuitClock.now = () => Date.now();
-  process.env = { ...savedEnv };
+  restoreEnv(savedEnv);
   Object.assign(providerClients, realProviderClients);
 });
 

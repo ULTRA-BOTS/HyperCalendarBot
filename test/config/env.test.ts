@@ -2,12 +2,13 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { loadConfig } from '../../src/config/env.ts';
 import type { ProviderId } from '../../src/services/ai/provider-ids.ts';
+import { restoreEnv } from '../helpers/env.ts';
 
 describe('loadConfig', () => {
   const originalEnv = { ...process.env };
 
   afterEach(() => {
-    process.env = { ...originalEnv };
+    restoreEnv(originalEnv);
   });
 
   const setAgentVars = () => {
@@ -32,7 +33,7 @@ describe('loadConfig', () => {
   };
 
   beforeEach(() => {
-    process.env = { ...originalEnv };
+    restoreEnv(originalEnv);
     process.env.BOT_TOKEN = 'test-token';
     process.env.REDIS_URL = 'redis://localhost:6379';
     setAiVars();
