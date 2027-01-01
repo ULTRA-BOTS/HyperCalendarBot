@@ -13,12 +13,9 @@ Since 2026-11-20 (#1015; from 2026-10-09 22:30 UTC, #784, the ODROID-N2+ `root@o
 - **Domain**: hypercal.mextner.com — a proxied Cloudflare CNAME to the tunnel `bananapi-m4`, whose cloudflared
   runs on the Banana and forwards the hostname to `http://localhost:3001` (the bot's published port). Since
   2026-10-25 (#828), through the odroid's tunnel `odroid-home` until 2026-11-20; before that the name was
-  hypercal.invntrm.ru on a DigitalOcean droplet (`104.248.84.190`, tailnet node `do-edge`) whose Caddy proxied
-  to the odroid over the tailnet, and before
-  2026-10-10 over the odroid's Tailscale Funnel (which failed that night from 00:00 to 03:10 UTC and is off).
-  The old name stays up beside the new one only until the droplet is deleted.
-  The external watchdog cron on the droplet was disabled 2026-10-10 to 2026-10-24 and re-enabled in #822 (runbook
-  "Alert watcher").
+  hypercal.invntrm.ru on a now-retired DigitalOcean droplet whose Caddy proxied to the odroid over the tailnet.
+  Before 2026-10-10 the service used the odroid's Tailscale Funnel (which failed that night from 00:00 to
+  03:10 UTC and is off). For current monitoring, see "Alert watcher" in the runbook.
 
 ## Stack
 
