@@ -1,5 +1,5 @@
 import { Database } from 'bun:sqlite';
-import { beforeEach, describe, expect, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, setSystemTime, test } from 'bun:test';
 import { migrations } from '../../../src/database/migrations.ts';
 import { HolidayRepository } from '../../../src/database/repositories/holiday.repository.ts';
 import { UserRepository } from '../../../src/database/repositories/user.repository.ts';
@@ -19,11 +19,14 @@ describe('HolidayService', () => {
   const USER_ID = 123;
 
   beforeEach(() => {
+    setSystemTime(new Date(2026, 6, 15, 12));
     const db = createTestDb();
     repo = new HolidayRepository(db);
     new UserRepository(db).create({ telegram_id: USER_ID });
     service = new HolidayService(repo);
   });
+
+  afterEach(() => setSystemTime());
 
   test('refreshCountryHolidays populates cache', () => {
     service.refreshCountryHolidays('UA', 2026);
